@@ -1,0 +1,42 @@
+From 10ce6a088242a1571516c511b5e0af0cb0caf5af Mon Sep 17 00:00:00 2001
+From: lyaxsho <236382096+lyaxsho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 15:41:12 +0000
+Subject: [PATCH] TEST ONLY: sample app connects and stays connected, runs no
+ test commands
+
+---
+ .../java/org/avmedia/gshock/MainActivity.kt     | 17 +++++------------
+ 1 file changed, 5 insertions(+), 12 deletions(-)
+
+diff --git a/app/src/main/java/org/avmedia/gshock/MainActivity.kt b/app/src/main/java/org/avmedia/gshock/MainActivity.kt
+index e6cc1f7..b53c090 100644
+--- a/app/src/main/java/org/avmedia/gshock/MainActivity.kt
++++ b/app/src/main/java/org/avmedia/gshock/MainActivity.kt
+@@ -409,19 +409,12 @@ class MainActivity : ComponentActivity() {
+             arrayOf(
+                 EventAction("WatchInitializationCompleted") {
+                     scope.launch {
++                        // TEST BUILD ONLY: no test commands (they change alarms, time zones and settings)
++                        // and no disconnect, so the watch screen can be watched while connected.
+                         viewModel.clearLogs()
+-                        updateDynamicText(viewModel, "Connected...")
+-                        updateDynamicText(viewModel, "Running tests...")
+-
+-                        runCommands(viewModel)
+-
+-                        if (api.supportsAppNotifications()) {
+-                            runAppNotificationTest(viewModel)
+-                        }
+-
+-                        api.disconnect()
+-                        updateDynamicText(viewModel, "Disconnected")
+-                        updateDynamicText(viewModel, "Tests Ended..")
++                        updateDynamicText(viewModel, "Connected. Watch the screen for 2 minutes.")
++                        viewModel.addLog("Connected: the library wrote the BLE settings back unchanged.")
++                        viewModel.addLog("Expect OK, then a steady CNCT with seconds. Press a watch button to end.")
+                     }
+                 },
+             )
+-- 
+2.43.0
+
