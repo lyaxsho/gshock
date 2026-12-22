@@ -17,6 +17,7 @@ When a notification arrives from an app you picked, ShockPing makes your Casio G
 |---|---|---|
 | `26eb002d` | `01 02`, then `01 00` | the beep, then off |
 | `26eb002c` | `28` | keep-alive read, once a minute |
+| `26eb002d` | `09` + date and time (11 bytes) | only if "Sync time on connect" is on: once per connection, the same write Casio's app ends every connection with |
 | `26eb002d` CCCD | notifications on | to read the watch's answers |
 
 Every write goes through `WatchProtocol.isAllowed`. It refuses anything else, and the unit tests check that.
@@ -46,10 +47,24 @@ firmware updates and settings restores.
 - Ongoing notifications (music, calls in progress, downloads) and group summaries don't beep.
 - Night mode is on by default. The link drops from 11 PM to 6:25 AM and is ready again before the watch's 6:30 AM auto-sync.
 
+## Battery bar
+
+The Home screen shows 5 segments like CASIO WATCHES. It's an estimate from byte 1 of the keep-alive reply (`28 xx …`):
+`10` = 1 bar … `14` = 5 bars, the scale in skuare's battery research. The watch reports `0F` at both 1 and 2 bars,
+so that shows as "1-2/5 (low)". Casio's app reads its bars from the watch status, which goes over `0023`/`0024`,
+and ShockPing never touches those.
+
+## Sync time on connect
+
+Off by default. When it's on, ShockPing writes the phone's time once per connection. When you switch it on, it
+also writes the time straight away if the watch is linked. Check whether CNCT stops blinking, or changes to
+something else, after that write. If the time ever looks wrong, one sync in CASIO WATCHES puts it right.
+
 ## Still unproven
 
 - **How long the keep-alive holds the link.** An earlier test held it past the 10-minute idle cutoff, but not for hours.
   The Log tab shows every connect and drop with how many minutes the link lasted.
 - **Battery cost on the watch.** Nobody has measured it on a GA-B2100. Check the bars in CASIO WATCHES each day for a few days.
   The Log also shows the raw charge value from the watch (not the bars). At LOW, the watch switches Bluetooth off by itself.
+- **Whether the time write stops CNCT blinking.** Casio's app ends every connection with it, and that's the only lead.
 - **Missed beeps while disconnected.** A notification that arrives while the watch is away is logged as a missed beep, not saved for later.

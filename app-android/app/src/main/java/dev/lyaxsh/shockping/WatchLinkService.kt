@@ -35,6 +35,7 @@ class WatchLinkService : Service() {
     override fun onCreate() {
         super.onCreate()
         LogBook.init(this)
+        WatchLink.timeSyncEnabled = { Prefs(this).timeSync }
         createChannel()
         ServiceCompat.startForeground(
             this, NOTIF_ID, buildNotification(WatchLink.State.WAITING_FOR_WATCH),

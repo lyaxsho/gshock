@@ -20,6 +20,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("night_mode", true)
         set(v) = sp.edit().putBoolean("night_mode", v).apply()
 
+    /** Off by default: when on, ShockPing writes the time once per connection, as Casio's app does. */
+    var timeSync: Boolean
+        get() = sp.getBoolean("time_sync", false)
+        set(v) = sp.edit().putBoolean("time_sync", v).apply()
+
     var linkWanted: Boolean
         get() = sp.getBoolean("link_wanted", false)
         set(v) = sp.edit().putBoolean("link_wanted", v).apply()

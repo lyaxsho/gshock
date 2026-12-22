@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDateTime
 import java.util.UUID
 
 /**
@@ -58,6 +59,19 @@ object WatchLink {
     private val _lastCharge = MutableStateFlow<Int?>(null)
     /** Raw charge value from the watch-condition reply (byte 1 of `28 …`), not the 1–5 bars. */
     val lastCharge: StateFlow<Int?> = _lastCharge
+
+    /** Whether to write the time once per connection. Set by WatchLinkService from the settings. */
+    @Volatile var timeSyncEnabled: () -> Boolean = { false }
+
+    /** Write the phone's time to the watch now (only if connected). */
+    fun syncTime(reason: String) {
+        if (_state.value != State.READY) return
+        scope.launch {
+            val frame = WatchProtocol.timeFrame(LocalDateTime.now())
+            val ok = write(WatchProtocol.SETTINGS, frame, withResponse = true)
+            LogBook.add("Time sync ($reason): ${hex(frame)} ${if (ok) "sent" else "FAILED"}")
+        }
+    }
 
     /** Start (or re-arm) the auto-reconnecting link to [address]. */
     fun start(context: Context, address: String) {
@@ -167,6 +181,7 @@ object WatchLink {
         if (!enableNotifications()) LogBook.add("Could not switch on watch answers (beeps may still work)")
         _state.value = State.READY
         LogBook.add("READY: beeps go through now")
+        if (timeSyncEnabled()) syncTime("on connect")
         keepAlive?.cancel()
         keepAlive = scope.launch {
             while (isActive && _state.value == State.READY) {

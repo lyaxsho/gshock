@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -56,6 +57,7 @@ import dev.lyaxsh.shockping.LogBook
 import dev.lyaxsh.shockping.MainActivity
 import dev.lyaxsh.shockping.Prefs
 import dev.lyaxsh.shockping.ble.WatchLink
+import dev.lyaxsh.shockping.logic.BatteryBars
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -99,6 +101,7 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
     val charge by WatchLink.lastCharge.collectAsState()
     var linkOn by remember { mutableStateOf(prefs.linkWanted) }
     var night by remember { mutableStateOf(prefs.nightMode) }
+    var timeSync by remember { mutableStateOf(prefs.timeSync) }
     val address = activity.watchAddress.value
     val listenerOn = activity.listenerOn.value
 
@@ -121,7 +124,7 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(text, style = MaterialTheme.typography.bodyLarge)
-                    charge?.let { Text("Watch charge value: $it (raw)", style = MaterialTheme.typography.bodySmall) }
+                    charge?.let { BatteryRow(BatteryBars.fromCondition(it)) }
                 }
             }
         }
@@ -155,6 +158,15 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
                     night = it
                     prefs.nightMode = it
                 }
+                ToggleRow(
+                    "Sync time on connect",
+                    "Writes the phone's time once per connection, the same write Casio's app sends. May stop CNCT blinking.",
+                    timeSync,
+                ) {
+                    timeSync = it
+                    prefs.timeSync = it
+                    if (it) WatchLink.syncTime("switched on")
+                }
             }
         }
 
@@ -165,6 +177,37 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
         ) { Text("Test beep") }
         Text(
             "Max one beep every 10 seconds, so a busy group chat can't spam the watch.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+/** Five segments, like the battery level in CASIO WATCHES. */
+@Composable
+private fun BatteryRow(estimate: BatteryBars.Estimate) {
+    val fill = when (estimate.bars) {
+        1 -> Color(0xFFC62828)
+        2 -> Color(0xFFF9A825)
+        else -> Color(0xFF2E7D32)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+        Text("Watch battery ", style = MaterialTheme.typography.bodySmall)
+        Row(
+            Modifier.background(MaterialTheme.colorScheme.outline, RoundedCornerShape(3.dp)).padding(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            for (i in 1..5) {
+                Box(
+                    Modifier.size(width = 10.dp, height = 14.dp).background(
+                        if (i <= estimate.bars) fill else MaterialTheme.colorScheme.surface,
+                        RoundedCornerShape(1.dp),
+                    )
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (estimate.exact) "${estimate.bars}/5" else "1-2/5 (low)",
             style = MaterialTheme.typography.bodySmall,
         )
     }
