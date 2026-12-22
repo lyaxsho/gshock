@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -208,8 +209,65 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
             enabled = state == WatchLink.State.READY,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Read connection settings (read-only)") }
+
+        PlanBSection(prefs, state)
     }
 }
+
+/** Plan B for the blinking CNCT: one bit in the connection settings, with an undo. Both ask first. */
+@Composable
+private fun PlanBSection(prefs: Prefs, state: WatchLink.State) {
+    var confirm by remember { mutableStateOf<Boolean?>(null) } // true = try, false = restore
+    Text("CNCT test (plan B)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+    Text(
+        "Clears the watch's link-end flag (byte 4: 06 to 02), the change always-connected Casios get. " +
+            "Low odds it stops CNCT on the GA-B2100. Restore original puts 06 back.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { confirm = true },
+            enabled = state == WatchLink.State.READY,
+            modifier = Modifier.weight(1f),
+        ) { Text("Try always-connected") }
+        OutlinedButton(
+            onClick = { confirm = false },
+            enabled = state == WatchLink.State.READY,
+            modifier = Modifier.weight(1f),
+        ) { Text("Restore original") }
+    }
+    prefs.settingsOriginal?.let {
+        Text("Saved original: $it", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    }
+    confirm?.let { trying ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(if (trying) "Try always-connected?" else "Restore original?") },
+            text = {
+                Text(
+                    if (trying) "ShockPing reads the watch's connection settings, saves them, and writes them back " +
+                        "with only byte 4 changed from 06 to 02. If the read isn't what's expected, nothing is written."
+                    else "ShockPing reads the settings and writes byte 4 back from 02 to 06, the original value."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    WatchLink.setLinkEnd(
+                        alwaysConnected = trying,
+                        savedOriginal = prefs.settingsOriginal?.let(::hexToBytes),
+                        saveOriginal = { prefs.settingsOriginal = it.joinToString(" ") { b -> "%02X".format(b.toInt() and 0xFF) } },
+                    )
+                }) { Text(if (trying) "Write" else "Restore") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun hexToBytes(s: String): ByteArray? = runCatching {
+    s.trim().split(" ").map { it.toInt(16).toByte() }.toByteArray()
+}.getOrNull()
 
 /** Five segments, like the battery level in CASIO WATCHES. */
 @Composable

@@ -73,6 +73,57 @@ object WatchLink {
         }
     }
 
+    private var settingsReply: CompletableDeferred<ByteArray>? = null
+
+    /** Ask the watch for its connection settings and wait for the reply (null after 5 s). */
+    private suspend fun freshSettings(): ByteArray? {
+        val wait = CompletableDeferred<ByteArray>().also { settingsReply = it }
+        if (!write(WatchProtocol.READ_REQUEST, WatchProtocol.READ_CONNECTION_SETTINGS, withResponse = false)) {
+            settingsReply = null
+            return null
+        }
+        val r = withTimeoutOrNull(OP_TIMEOUT_MS) { wait.await() }
+        settingsReply = null
+        return r
+    }
+
+    /**
+     * Plan B for CNCT. [alwaysConnected] true: read the settings fresh, save them through [saveOriginal], then write
+     * them back with only byte 4 06 -> 02. False: read fresh and write byte 4 02 -> 06 (the saved original when
+     * nothing else changed). Anything unexpected in the fresh read stops it before any write. Reads back after.
+     */
+    fun setLinkEnd(alwaysConnected: Boolean, savedOriginal: ByteArray?, saveOriginal: (ByteArray) -> Unit) {
+        val what = if (alwaysConnected) "Try always-connected" else "Restore original"
+        if (_state.value != State.READY) {
+            LogBook.add("$what: watch not connected")
+            return
+        }
+        scope.launch {
+            val fresh = freshSettings()
+            if (fresh == null) {
+                LogBook.add("$what: no settings reply from the watch; nothing written")
+                return@launch
+            }
+            val next = if (alwaysConnected) WatchProtocol.alwaysConnectedFrame(fresh) else WatchProtocol.restoreFrame(fresh)
+            if (next == null) {
+                LogBook.add("$what: watch reports ${hex(fresh)}, not what this step expects; nothing written")
+                return@launch
+            }
+            if (alwaysConnected) saveOriginal(fresh)
+            else if (savedOriginal != null && !next.contentEquals(savedOriginal)) {
+                LogBook.add("$what: other settings changed since the try (saved ${hex(savedOriginal)}); restoring only byte 4")
+            }
+            val ok = write(WatchProtocol.SETTINGS, next, withResponse = true)
+            LogBook.add("$what: ${hex(next)} ${if (ok) "written" else "FAILED"}")
+            if (!ok) return@launch
+            delay(500)
+            freshSettings()?.let {
+                LogBook.add("$what: watch now reports byte 4 = %02X (%s)".format(
+                    it[4].toInt() and 0xFF, if (it.contentEquals(next)) "change stuck" else "NOT what was written"))
+            }
+        }
+    }
+
     private var appContext: Context? = null
     private var address: String? = null
 
@@ -244,6 +295,7 @@ object WatchLink {
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     keepAlive?.cancel()
+                    WatchProtocol.lastSettingsRead = null
                     pending?.complete(-1)
                     if (connectedAt > 0) {
                         val mins = (System.currentTimeMillis() - connectedAt) / 60_000
@@ -278,6 +330,10 @@ object WatchLink {
             if (value.isNotEmpty() && (value[0].toInt() and 0xFF) == WatchProtocol.CONDITION_CODE && value.size > 1) {
                 _lastCharge.value = value[1].toInt() and 0xFF
                 return // once a minute; only the drop line logs it, to keep the log readable
+            }
+            if (WatchProtocol.isSettingsFrame(value)) {
+                WatchProtocol.lastSettingsRead = value.copyOf()
+                settingsReply?.complete(value.copyOf())
             }
             LogBook.add("Watch: ${hex(value)} (${WatchProtocol.describe(value)})")
         }

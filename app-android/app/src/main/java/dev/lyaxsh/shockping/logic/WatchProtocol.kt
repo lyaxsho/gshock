@@ -14,6 +14,9 @@ import java.util.UUID
  *  - `09` + date and time, to 26eb002d, only when "Sync time on connect" is on. The same 11-byte time write
  *    Casio's app ends every connection with (layout from skuare's Clock.kt and Gadgetbridge's writeCurrentTime,
  *    both tested on the GA-B2100 or its family).
+ *  - One connection-settings block (`11` + 14 bytes) to 26eb002d, only from the "Try always-connected" /
+ *    "Restore original" buttons. It must match the block the watch reported on this link except bit 0x04 of
+ *    byte 4 (the link-end flag GShockAPI clears on the always-connected DW-H5600). Nothing else in it can change.
  *  - The standard "notifications on" value to 26eb002d's CCCD descriptor, so the watch's answers can be read.
  *
  * Nothing else. 26eb0023 / 26eb0024 carry the firmware update and settings restore sessions: never touched.
@@ -34,10 +37,19 @@ object WatchProtocol {
     const val CONDITION_CODE = 0x28
     const val TIME_CODE = 0x09
     const val ERROR_CODE = 0xFF
+    const val SETTINGS_SIZE = 15
+    const val LINK_END_BIT = 0x04
+    /** Byte 4 as Laksh's GA-B2100 reported it (06) and with the link-end bit cleared (02). */
+    const val LINK_END_ON_VALUE = 0x06
+    const val LINK_END_OFF_VALUE = 0x02
+
+    /** The connection settings the watch reported on this link (cleared on every drop). A `11` write must match it. */
+    @Volatile var lastSettingsRead: ByteArray? = null
 
     /** The single gate every characteristic write goes through. */
     fun isAllowed(characteristic: UUID, value: ByteArray): Boolean = when (characteristic) {
-        SETTINGS -> value.contentEquals(FIND_ME_ON) || value.contentEquals(FIND_ME_OFF) || isTimeFrame(value)
+        SETTINGS -> value.contentEquals(FIND_ME_ON) || value.contentEquals(FIND_ME_OFF) || isTimeFrame(value) ||
+            lastSettingsRead?.let { isLinkEndToggle(it, value) } == true
         READ_REQUEST -> value.contentEquals(KEEP_ALIVE) || value.contentEquals(READ_CONNECTION_SETTINGS)
         else -> false
     }
@@ -65,11 +77,39 @@ object WatchProtocol {
             u(6) in 0..59 && u(7) in 0..59 && u(8) in 1..7 && u(10) == 0x01
     }
 
+    fun isSettingsFrame(v: ByteArray?): Boolean =
+        v != null && v.size == SETTINGS_SIZE && (v[0].toInt() and 0xFF) == CONNECTION_SETTINGS_CODE
+
+    /** True when [next] is [read] with only bit 0x04 of byte 4 flipped, and both are settings blocks. */
+    fun isLinkEndToggle(read: ByteArray, next: ByteArray): Boolean {
+        if (!isSettingsFrame(read) || !isSettingsFrame(next)) return false
+        for (i in 0 until SETTINGS_SIZE) {
+            if (i == 4) continue
+            if (read[i] != next[i]) return false
+        }
+        return ((read[4].toInt() xor next[4].toInt()) and 0xFF) == LINK_END_BIT
+    }
+
+    /** "Try always-connected": the fresh read with byte 4 06 -> 02, or null if the read isn't the expected 06. */
+    fun alwaysConnectedFrame(fresh: ByteArray): ByteArray? {
+        if (!isSettingsFrame(fresh) || (fresh[4].toInt() and 0xFF) != LINK_END_ON_VALUE) return null
+        return fresh.copyOf().also { it[4] = LINK_END_OFF_VALUE.toByte() }
+    }
+
+    /**
+     * "Restore original": the fresh read with byte 4 02 -> 06. When nothing else changed since the try, that is
+     * exactly the saved original. Null if the read isn't the expected 02.
+     */
+    fun restoreFrame(fresh: ByteArray): ByteArray? {
+        if (!isSettingsFrame(fresh) || (fresh[4].toInt() and 0xFF) != LINK_END_OFF_VALUE) return null
+        return fresh.copyOf().also { it[4] = LINK_END_ON_VALUE.toByte() }
+    }
+
     /**
      * The connection settings reply, `11` + 14 bytes. Known fields (Gadgetbridge Casio2C2DSupport,
      * GShockAPI ConnectionSetup, skuare's GA-B2100 capture `11 0f 0f 0f 06 00 00 00 00 00 01 00 00 26 03`):
-     * byte 4 bit 0x04 = what GShockAPI calls the "link-end flag" on the DW-H5600; byte 12 bit 0x80 = auto time
-     * sync; byte 14 = connection time with the app, in minutes.
+     * byte 4 bit 0x04 = what GShockAPI calls the "link-end flag" on the DW-H5600; byte 12 bit 0x80 SET = auto time
+     * sync OFF; byte 13 = the minute past the hour the auto-sync runs (GShockAPI TimeAdjustmentIO).
      */
     fun describeConnectionSettings(f: ByteArray): String {
         fun u(i: Int) = f.getOrNull(i)?.let { it.toInt() and 0xFF }

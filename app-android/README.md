@@ -18,10 +18,12 @@ When a notification arrives from an app you picked, ShockPing makes your Casio G
 | `26eb002d` | `01 02`, then `01 00` | the beep, then off |
 | `26eb002c` | `28` | keep-alive read, once a minute |
 | `26eb002d` | `09` + date and time (11 bytes) | only if "Sync time on connect" is on: once per connection, the same write Casio's app ends every connection with |
+| `26eb002c` | `11` | read the connection settings (button, and before plan B writes) |
+| `26eb002d` | `11` + 14 bytes | only from the plan B buttons: the block the watch just reported, with byte 4 changed 06 to 02 (try) or 02 to 06 (restore). Nothing else in it may differ. |
 | `26eb002d` CCCD | notifications on | to read the watch's answers |
 
 Every write goes through `WatchProtocol.isAllowed`. It refuses anything else, and the unit tests check that.
-The app never writes the time or settings, and it never touches `26eb0023` / `26eb0024`, which carry
+Outside those rows it writes no time or settings, and it never touches `26eb0023` / `26eb0024`, which carry
 firmware updates and settings restores.
 
 ## Build and install
@@ -61,6 +63,22 @@ and ShockPing never touches those.
 Off by default. When it's on, ShockPing writes the phone's time once per connection. When you switch it on, it
 also writes the time straight away if the watch is linked. Check whether CNCT stops blinking, or changes to
 something else, after that write. If the time ever looks wrong, one sync in CASIO WATCHES puts it right.
+
+## CNCT test (plan B)
+
+The GA-B2100 reported `11 0F 0F 0F 06 00 00 00 00 00 01 00 00 1E 03`. Bit 0x04 of byte 4 is what GShockAPI calls
+the link-end flag; its app clears it on every connect for the always-connected DW-H5600. **Try always-connected**
+reads the block fresh, saves it, and writes it back with only that bit cleared (06 to 02), then reads it back.
+**Restore original** writes 06 back. If the fresh read isn't exactly what the step expects, nothing is written.
+Low odds: the GA-B2100 isn't an always-connected model, and CNCT may show whenever the link is up.
+
+Byte 12 bit 0x80 set means auto time sync is off (00 here, so it's on). Byte 13 is the minute past the hour it runs (0x1E = 30).
+
+## Updates
+
+Builds are signed with a fixed key when the repo secret `SHOCKPING_KEY_PASSWORD` exists. The first such build makes
+the key (encrypted with that password) and commits it, and every signed build is published as a GitHub pre-release
+named `shockping-v0.3.N` with `ShockPing-v0.3.N-debug.apk` attached, which installs over the previous signed build.
 
 ## Still unproven
 

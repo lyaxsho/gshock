@@ -28,4 +28,9 @@ class Prefs(context: Context) {
     var linkWanted: Boolean
         get() = sp.getBoolean("link_wanted", false)
         set(v) = sp.edit().putBoolean("link_wanted", v).apply()
+
+    /** The connection settings block as the watch reported it before "Try always-connected", as hex. */
+    var settingsOriginal: String?
+        get() = sp.getString("settings_original", null)
+        set(v) = sp.edit().putString("settings_original", v).apply()
 }

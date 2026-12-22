@@ -2,6 +2,7 @@ package dev.lyaxsh.shockping
 
 import dev.lyaxsh.shockping.logic.WatchProtocol
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
@@ -30,6 +31,36 @@ class WatchProtocolTest {
             b(0x11, 0x0f, 0x0f, 0x0f, 0x06, 0, 0, 0, 0, 0, 0x01, 0, 0x80, 0x1e, 0x03)
         )
         assertTrue(off.contains("auto time sync off"))
+    }
+
+    private val laksh = b(0x11, 0x0f, 0x0f, 0x0f, 0x06, 0, 0, 0, 0, 0, 0x01, 0, 0x00, 0x1e, 0x03)
+    private val lakshCleared = b(0x11, 0x0f, 0x0f, 0x0f, 0x02, 0, 0, 0, 0, 0, 0x01, 0, 0x00, 0x1e, 0x03)
+
+    @Test fun tryAlwaysConnectedChangesOnlyByte4() {
+        assertTrue(WatchProtocol.alwaysConnectedFrame(laksh)!!.contentEquals(lakshCleared))
+        // round trip gives back the exact original
+        assertTrue(WatchProtocol.restoreFrame(lakshCleared)!!.contentEquals(laksh))
+        // unexpected reads: nothing to write
+        assertNull(WatchProtocol.alwaysConnectedFrame(lakshCleared))
+        assertNull(WatchProtocol.restoreFrame(laksh))
+        assertNull(WatchProtocol.alwaysConnectedFrame(laksh.copyOf(14)))
+        assertNull(WatchProtocol.alwaysConnectedFrame(b(0x11, 0x0f, 0x0f, 0x0f, 0x07, 0, 0, 0, 0, 0, 0x01, 0, 0x00, 0x1e, 0x03)))
+    }
+
+    @Test fun settingsWriteNeedsAMatchingFreshRead() {
+        WatchProtocol.lastSettingsRead = null
+        assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, lakshCleared))
+        WatchProtocol.lastSettingsRead = laksh
+        assertTrue(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, lakshCleared))
+        assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, laksh)) // no-op rewrite refused
+        val otherByte = lakshCleared.copyOf().also { it[12] = 0x80.toByte() }
+        assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, otherByte))
+        val otherBit = laksh.copyOf().also { it[4] = 0x07 }
+        assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, otherBit))
+        assertFalse(WatchProtocol.isAllowed(WatchProtocol.READ_REQUEST, lakshCleared))
+        WatchProtocol.lastSettingsRead = lakshCleared
+        assertTrue(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, laksh))
+        WatchProtocol.lastSettingsRead = null
     }
 
     @Test fun everythingElseIsRefused() {
