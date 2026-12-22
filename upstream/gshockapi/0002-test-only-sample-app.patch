@@ -1,24 +1,53 @@
-From 10ce6a088242a1571516c511b5e0af0cb0caf5af Mon Sep 17 00:00:00 2001
+From 0834a6a94c99c662602ce6ea72c9ab6608d6a9b1 Mon Sep 17 00:00:00 2001
 From: lyaxsho <236382096+lyaxsho@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 15:41:12 +0000
 Subject: [PATCH] TEST ONLY: sample app connects and stays connected, runs no
  test commands
 
 ---
- .../java/org/avmedia/gshock/MainActivity.kt     | 17 +++++------------
- 1 file changed, 5 insertions(+), 12 deletions(-)
+ .../java/org/avmedia/gshock/MainActivity.kt   | 40 +++++++++++++------
+ 1 file changed, 27 insertions(+), 13 deletions(-)
 
 diff --git a/app/src/main/java/org/avmedia/gshock/MainActivity.kt b/app/src/main/java/org/avmedia/gshock/MainActivity.kt
-index e6cc1f7..b53c090 100644
+index e6cc1f7..8a7d0fe 100644
 --- a/app/src/main/java/org/avmedia/gshock/MainActivity.kt
 +++ b/app/src/main/java/org/avmedia/gshock/MainActivity.kt
-@@ -409,19 +409,12 @@ class MainActivity : ComponentActivity() {
+@@ -56,6 +56,7 @@ import kotlin.system.measureTimeMillis
+ class MainActivity : ComponentActivity() {
+     private val api = GShockAPI(this)
+     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
++    private var debugSink: ((String) -> Unit)? = null
+     private val customEventName =
+         "************** My Oun Event Generated from the App.!!!! ************"
+ 
+@@ -64,11 +65,22 @@ class MainActivity : ComponentActivity() {
+ 
+         // Without a planted tree, every Timber call in the library is discarded.
+         if (Timber.forest().isEmpty()) Timber.plant(Timber.DebugTree())
++        // TEST BUILD ONLY: show the library's own log lines on screen too.
++        Timber.plant(
++            object : Timber.Tree() {
++                override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
++                    if (priority < android.util.Log.INFO) return
++                    val line = java.time.LocalTime.now().withNano(0).toString() + " " + message.take(160)
++                    runOnUiThread { debugSink?.invoke(line) }
++                }
++            },
++        )
+ 
+         setContent {
+             val viewModel: MainScreenViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+ 
+             LaunchedEffect(Unit) {
++                debugSink = { viewModel.addLog(it) }
+                 listenToProgressEvents(viewModel)
+             }
+ 
+@@ -409,19 +421,21 @@ class MainActivity : ComponentActivity() {
              arrayOf(
                  EventAction("WatchInitializationCompleted") {
                      scope.launch {
-+                        // TEST BUILD ONLY: no test commands (they change alarms, time zones and settings)
-+                        // and no disconnect, so the watch screen can be watched while connected.
-                         viewModel.clearLogs()
+-                        viewModel.clearLogs()
 -                        updateDynamicText(viewModel, "Connected...")
 -                        updateDynamicText(viewModel, "Running tests...")
 -
@@ -31,9 +60,21 @@ index e6cc1f7..b53c090 100644
 -                        api.disconnect()
 -                        updateDynamicText(viewModel, "Disconnected")
 -                        updateDynamicText(viewModel, "Tests Ended..")
++                        // TEST BUILD ONLY: no test commands (they change alarms, time zones and settings)
++                        // and no disconnect, so the watch screen can be watched while connected.
 +                        updateDynamicText(viewModel, "Connected. Watch the screen for 2 minutes.")
-+                        viewModel.addLog("Connected: the library wrote the BLE settings back unchanged.")
-+                        viewModel.addLog("Expect OK, then a steady CNCT with seconds. Press a watch button to end.")
++                        viewModel.addLog("Model: ${WatchInfo.model}, name: ${WatchInfo.name}")
++                        viewModel.addLog("confirmsConnection: ${WatchInfo.confirmsConnection}")
++                        viewModel.addLog(
++                            "BLE settings read: " +
++                                org.avmedia.gshockapi.io.TimeAdjustmentIO.CasioIsAutoTimeOriginalValue.value.ifEmpty { "(none)" },
++                        )
++                        viewModel.addLog("Expect OK, then a steady CNCT with seconds.")
++                        // Second try 20 s later, to see whether the first write came too early in the connection.
++                        kotlinx.coroutines.delay(20_000)
++                        viewModel.addLog("Writing the BLE settings back once more (20 s after connect)...")
++                        org.avmedia.gshockapi.io.TimeAdjustmentIO.confirmConnection()
++                        viewModel.addLog("Done. Watch the screen; press a watch button to end.")
                      }
                  },
              )
