@@ -214,73 +214,36 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
     }
 }
 
-/** The watch screen while linked: a no-change handshake test, and the steady screen switch (byte 4 = 02). */
+/** The watch screen while linked: the no-change handshake (steady CNCT with seconds), on every connect or by hand. */
 @Composable
 private fun PlanBSection(prefs: Prefs, state: WatchLink.State) {
-    var steady by remember { mutableStateOf(prefs.steadyScreen) }
-    var confirmOn by remember { mutableStateOf(false) }
+    var auto by remember { mutableStateOf(prefs.autoHandshake) }
     val ready = state == WatchLink.State.READY
     Text("Watch screen while linked", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-
+    ToggleRow(
+        "Steady CNCT with seconds",
+        "After each connect, ShockPing sends the watch its own settings back, unchanged, like Casio's app does. " +
+            "The watch shows OK, then a steady CNCT with seconds instead of blinking. Nothing on the watch changes.",
+        auto,
+    ) {
+        auto = it
+        prefs.autoHandshake = it
+        if (it && ready) WatchLink.finishHandshake()
+    }
     OutlinedButton(
         onClick = { WatchLink.finishHandshake() },
         enabled = ready,
         modifier = Modifier.fillMaxWidth(),
-    ) { Text("Finish handshake (no change)") }
-    Text(
-        "Test: sends the watch its own settings back, exactly as they are. Look at the watch: " +
-            "does CNCT stop blinking? Nothing on the watch changes.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-
-    ToggleRow(
-        "Steady screen on connect",
-        "Each time it links, ShockPing changes one watch setting (byte 4: 06 to 02). That gave you steady CNCT " +
-            "with seconds. Switching this off puts 06 back.",
-        steady,
-    ) { on ->
-        if (on) {
-            confirmOn = true
-        } else {
-            steady = false
-            prefs.steadyScreen = false
-            if (ready) WatchLink.setLinkEnd(false) { ok -> if (!ok) prefs.restorePending = true }
-            else {
-                prefs.restorePending = true
-            }
-        }
-    }
+    ) { Text("Do it now") }
     OutlinedButton(
         onClick = { WatchLink.setLinkEnd(false) },
-        enabled = ready && !steady,
+        enabled = ready,
         modifier = Modifier.fillMaxWidth(),
-    ) { Text("Restore original (06)") }
-    prefs.settingsOriginal?.let {
-        Text("Saved original: $it", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-    }
-
-    if (confirmOn) {
-        AlertDialog(
-            onDismissRequest = { confirmOn = false },
-            title = { Text("Turn on steady screen?") },
-            text = {
-                Text(
-                    "On every connect, ShockPing reads the watch's settings, saves them, and changes only byte 4 " +
-                        "from 06 to 02. Battery effect isn't known yet. Switch it off to put 06 back."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmOn = false
-                    steady = true
-                    prefs.steadyScreen = true
-                    prefs.restorePending = false
-                    if (ready) WatchLink.setLinkEnd(true)
-                }) { Text("Turn on") }
-            },
-            dismissButton = { TextButton(onClick = { confirmOn = false }) { Text("Cancel") } },
-        )
-    }
+    ) { Text("Restore original setting (06)") }
+    Text(
+        "Only needed if an old build changed the watch to 02. It does nothing when the watch already has 06.",
+        style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 /** Five segments, like the battery level in CASIO WATCHES. */

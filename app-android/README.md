@@ -75,10 +75,11 @@ Low odds: the GA-B2100 isn't an always-connected model, and CNCT may show whenev
 Byte 12 bit 0x80 set means auto time sync is off (00 here, so it's on). Byte 13 is the minute past the hour it runs (0x1E = 30).
 
 Test results (2026-12-22): with byte 4 = 02 the watch showed OK, then a steady CNCT with a seconds counter while
-linked (normally CNCT blinks). A button press still ends the link. v0.3.7 adds:
-- **Finish handshake (no change):** writes the block back exactly as reported, to test whether that alone gives the steady screen.
-- **Steady screen on connect:** writes 02 on every connect; switching it off (or Change watch) puts 06 back,
-  right away if linked, otherwise on the next connect.
+linked (normally CNCT blinks). A button press still ends the link. Then the same screen came from writing the block
+back **unchanged** (06), so changing byte 4 isn't needed:
+- **Steady CNCT with seconds** (on by default): after every connect, ShockPing reads the block and writes it back
+  exactly as it is, as Casio's app does. The watch shows OK, then a steady CNCT with a seconds counter.
+- The 02 switch is gone. A build that had it on puts 06 back on the next connect.
 
 ## Updates
 

@@ -145,22 +145,26 @@ object WatchLink {
 
     /**
      * "Finish handshake (no change)": read the connection settings and write them back exactly as they are, the
-     * write Casio's app makes on every connect. Changes no setting; a test for the steady CNCT screen.
+     * write Casio's app makes on every connect. Changes no setting. Tested 2026-12-22 on the GA-B2100: the watch
+     * shows OK, then a steady CNCT with a seconds counter instead of a blinking CNCT.
      */
     fun finishHandshake() {
         if (_state.value != State.READY) {
             LogBook.add("Finish handshake: watch not connected")
             return
         }
-        scope.launch {
-            val fresh = freshSettings()
-            if (fresh == null || !WatchProtocol.isSettingsFrame(fresh)) {
-                LogBook.add("Finish handshake: no settings reply from the watch; nothing written")
-                return@launch
-            }
-            val ok = write(WatchProtocol.SETTINGS, fresh.copyOf(), withResponse = true)
-            LogBook.add("Finish handshake (no change): ${hex(fresh)} ${if (ok) "written back" else "FAILED"}")
+        scope.launch { handshake("button") }
+    }
+
+    private suspend fun handshake(reason: String): Boolean {
+        val fresh = freshSettings()
+        if (fresh == null || !WatchProtocol.isSettingsFrame(fresh)) {
+            LogBook.add("Finish handshake ($reason): no settings reply from the watch; nothing written")
+            return false
         }
+        val ok = write(WatchProtocol.SETTINGS, fresh.copyOf(), withResponse = true)
+        LogBook.add("Finish handshake ($reason, no change): ${hex(fresh)} ${if (ok) "written back" else "FAILED"}")
+        return ok
     }
 
     private var appContext: Context? = null
@@ -307,11 +311,15 @@ object WatchLink {
         LogBook.add("READY: beeps go through now")
         if (timeSyncEnabled()) syncTime("on connect")
         appContext?.let { Prefs(it) }?.let { prefs ->
+            // The byte 4 = 02 switch is gone: the no-change handshake gives the same screen. Put 06 back if it was on.
             if (prefs.steadyScreen) {
-                linkEnd(alwaysConnected = true, quietIfAlready = true)
-            } else if (prefs.restorePending) {
+                prefs.steadyScreen = false
+                prefs.restorePending = true
+            }
+            if (prefs.restorePending) {
                 if (linkEnd(alwaysConnected = false, quietIfAlready = true)) prefs.restorePending = false
             }
+            if (prefs.autoHandshake) handshake("on connect")
         }
         keepAlive?.cancel()
         keepAlive = scope.launch {

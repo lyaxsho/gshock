@@ -43,4 +43,9 @@ class Prefs(context: Context) {
     var restorePending: Boolean
         get() = sp.getBoolean("restore_pending", false)
         set(v) = sp.edit().putBoolean("restore_pending", v).apply()
+
+    /** Finish the handshake on every connect (settings written back unchanged): steady CNCT with seconds. On by default. */
+    var autoHandshake: Boolean
+        get() = sp.getBoolean("auto_handshake", true)
+        set(v) = sp.edit().putBoolean("auto_handshake", v).apply()
 }
