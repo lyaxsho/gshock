@@ -5,7 +5,9 @@ package dev.lyaxsh.shockping.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -76,5 +78,8 @@ private val type = Typography(
 
 @Composable
 fun ShockPingTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = colors, typography = type, content = content)
+    // Light text everywhere by default, also on plain backgrounds that aren't a Material Surface.
+    MaterialTheme(colorScheme = colors, typography = type) {
+        CompositionLocalProvider(LocalContentColor provides Palette.Text, content = content)
+    }
 }
