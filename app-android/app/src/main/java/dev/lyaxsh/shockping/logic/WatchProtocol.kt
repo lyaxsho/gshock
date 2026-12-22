@@ -17,6 +17,7 @@ import java.util.UUID
  *  - One connection-settings block (`11` + 14 bytes) to 26eb002d, only from the "Try always-connected" /
  *    "Restore original" buttons. It must match the block the watch reported on this link except bit 0x04 of
  *    byte 4 (the link-end flag GShockAPI clears on the always-connected DW-H5600). Nothing else in it can change.
+ *    "Finish handshake" writes the block back exactly as reported, as Casio's app does on every connect.
  *  - The standard "notifications on" value to 26eb002d's CCCD descriptor, so the watch's answers can be read.
  *
  * Nothing else. 26eb0023 / 26eb0024 carry the firmware update and settings restore sessions: never touched.
@@ -49,7 +50,7 @@ object WatchProtocol {
     /** The single gate every characteristic write goes through. */
     fun isAllowed(characteristic: UUID, value: ByteArray): Boolean = when (characteristic) {
         SETTINGS -> value.contentEquals(FIND_ME_ON) || value.contentEquals(FIND_ME_OFF) || isTimeFrame(value) ||
-            lastSettingsRead?.let { isLinkEndToggle(it, value) } == true
+            lastSettingsRead?.let { isLinkEndToggle(it, value) || isSettingsRewrite(it, value) } == true
         READ_REQUEST -> value.contentEquals(KEEP_ALIVE) || value.contentEquals(READ_CONNECTION_SETTINGS)
         else -> false
     }
@@ -89,6 +90,10 @@ object WatchProtocol {
         }
         return ((read[4].toInt() xor next[4].toInt()) and 0xFF) == LINK_END_BIT
     }
+
+    /** True when [next] is exactly the settings block the watch just reported (a write that changes nothing). */
+    fun isSettingsRewrite(read: ByteArray, next: ByteArray): Boolean =
+        isSettingsFrame(read) && read.contentEquals(next)
 
     /** "Try always-connected": the fresh read with byte 4 06 -> 02, or null if the read isn't the expected 06. */
     fun alwaysConnectedFrame(fresh: ByteArray): ByteArray? {

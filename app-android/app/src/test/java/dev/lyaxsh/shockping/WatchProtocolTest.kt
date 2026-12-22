@@ -52,12 +52,13 @@ class WatchProtocolTest {
         assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, lakshCleared))
         WatchProtocol.lastSettingsRead = laksh
         assertTrue(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, lakshCleared))
-        assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, laksh)) // no-op rewrite refused
+        assertTrue(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, laksh)) // write back unchanged: Finish handshake
         val otherByte = lakshCleared.copyOf().also { it[12] = 0x80.toByte() }
         assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, otherByte))
         val otherBit = laksh.copyOf().also { it[4] = 0x07 }
         assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, otherBit))
         assertFalse(WatchProtocol.isAllowed(WatchProtocol.READ_REQUEST, lakshCleared))
+        assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, laksh.copyOf(14))) // short block refused
         WatchProtocol.lastSettingsRead = lakshCleared
         assertTrue(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, laksh))
         WatchProtocol.lastSettingsRead = null

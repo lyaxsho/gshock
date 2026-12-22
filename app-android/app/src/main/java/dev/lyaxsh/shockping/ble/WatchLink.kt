@@ -11,6 +11,7 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import dev.lyaxsh.shockping.LogBook
+import dev.lyaxsh.shockping.Prefs
 import dev.lyaxsh.shockping.logic.WatchProtocol
 import dev.lyaxsh.shockping.logic.WatchProtocol.hex
 import kotlinx.coroutines.CompletableDeferred
@@ -87,40 +88,78 @@ object WatchLink {
         return r
     }
 
+    private fun hexOf(b: ByteArray) = b.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+
+    private fun hexToBytes(s: String?): ByteArray? = s?.let {
+        runCatching { it.trim().split(" ").map { h -> h.toInt(16).toByte() }.toByteArray() }.getOrNull()
+    }
+
     /**
-     * Plan B for CNCT. [alwaysConnected] true: read the settings fresh, save them through [saveOriginal], then write
-     * them back with only byte 4 06 -> 02. False: read fresh and write byte 4 02 -> 06 (the saved original when
-     * nothing else changed). Anything unexpected in the fresh read stops it before any write. Reads back after.
+     * Plan B for CNCT. [alwaysConnected] true: read the settings fresh, save them, then write them back with only
+     * byte 4 06 -> 02. False: read fresh and write byte 4 02 -> 06 (the saved original when nothing else changed).
+     * Anything unexpected in the fresh read stops it before any write. Reads back after. True if the watch ends up
+     * in the wanted state.
      */
-    fun setLinkEnd(alwaysConnected: Boolean, savedOriginal: ByteArray?, saveOriginal: (ByteArray) -> Unit) {
-        val what = if (alwaysConnected) "Try always-connected" else "Restore original"
+    private suspend fun linkEnd(alwaysConnected: Boolean, quietIfAlready: Boolean = false): Boolean {
+        val what = if (alwaysConnected) "Steady screen (02)" else "Restore original (06)"
+        val prefs = appContext?.let { Prefs(it) }
+        val fresh = freshSettings()
+        if (fresh == null) {
+            LogBook.add("$what: no settings reply from the watch; nothing written")
+            return false
+        }
+        val wanted = if (alwaysConnected) WatchProtocol.LINK_END_OFF_VALUE else WatchProtocol.LINK_END_ON_VALUE
+        if (WatchProtocol.isSettingsFrame(fresh) && (fresh[4].toInt() and 0xFF) == wanted) {
+            if (!quietIfAlready) LogBook.add("$what: watch already has byte 4 = %02X; nothing to write".format(wanted))
+            return true
+        }
+        val next = if (alwaysConnected) WatchProtocol.alwaysConnectedFrame(fresh) else WatchProtocol.restoreFrame(fresh)
+        if (next == null) {
+            LogBook.add("$what: watch reports ${hex(fresh)}, not what this step expects; nothing written")
+            return false
+        }
+        if (alwaysConnected) prefs?.settingsOriginal = hexOf(fresh)
+        else hexToBytes(prefs?.settingsOriginal)?.let { saved ->
+            if (!next.contentEquals(saved)) LogBook.add("$what: other settings changed since the try (saved ${hex(saved)}); restoring only byte 4")
+        }
+        val ok = write(WatchProtocol.SETTINGS, next, withResponse = true)
+        LogBook.add("$what: ${hex(next)} ${if (ok) "written" else "FAILED"}")
+        if (!ok) return false
+        delay(500)
+        val after = freshSettings() ?: return false
+        val stuck = after.contentEquals(next)
+        LogBook.add("$what: watch now reports byte 4 = %02X (%s)".format(
+            after[4].toInt() and 0xFF, if (stuck) "change stuck" else "NOT what was written"))
+        return stuck
+    }
+
+    /** Button version of [linkEnd]. [then] runs afterwards (true = done), on the link's own thread. */
+    fun setLinkEnd(alwaysConnected: Boolean, then: (Boolean) -> Unit = {}) {
         if (_state.value != State.READY) {
-            LogBook.add("$what: watch not connected")
+            LogBook.add("${if (alwaysConnected) "Steady screen" else "Restore original"}: watch not connected")
+            then(false)
+            return
+        }
+        scope.launch { then(linkEnd(alwaysConnected)) }
+    }
+
+    /**
+     * "Finish handshake (no change)": read the connection settings and write them back exactly as they are, the
+     * write Casio's app makes on every connect. Changes no setting; a test for the steady CNCT screen.
+     */
+    fun finishHandshake() {
+        if (_state.value != State.READY) {
+            LogBook.add("Finish handshake: watch not connected")
             return
         }
         scope.launch {
             val fresh = freshSettings()
-            if (fresh == null) {
-                LogBook.add("$what: no settings reply from the watch; nothing written")
+            if (fresh == null || !WatchProtocol.isSettingsFrame(fresh)) {
+                LogBook.add("Finish handshake: no settings reply from the watch; nothing written")
                 return@launch
             }
-            val next = if (alwaysConnected) WatchProtocol.alwaysConnectedFrame(fresh) else WatchProtocol.restoreFrame(fresh)
-            if (next == null) {
-                LogBook.add("$what: watch reports ${hex(fresh)}, not what this step expects; nothing written")
-                return@launch
-            }
-            if (alwaysConnected) saveOriginal(fresh)
-            else if (savedOriginal != null && !next.contentEquals(savedOriginal)) {
-                LogBook.add("$what: other settings changed since the try (saved ${hex(savedOriginal)}); restoring only byte 4")
-            }
-            val ok = write(WatchProtocol.SETTINGS, next, withResponse = true)
-            LogBook.add("$what: ${hex(next)} ${if (ok) "written" else "FAILED"}")
-            if (!ok) return@launch
-            delay(500)
-            freshSettings()?.let {
-                LogBook.add("$what: watch now reports byte 4 = %02X (%s)".format(
-                    it[4].toInt() and 0xFF, if (it.contentEquals(next)) "change stuck" else "NOT what was written"))
-            }
+            val ok = write(WatchProtocol.SETTINGS, fresh.copyOf(), withResponse = true)
+            LogBook.add("Finish handshake (no change): ${hex(fresh)} ${if (ok) "written back" else "FAILED"}")
         }
     }
 
@@ -267,6 +306,13 @@ object WatchLink {
         _state.value = State.READY
         LogBook.add("READY: beeps go through now")
         if (timeSyncEnabled()) syncTime("on connect")
+        appContext?.let { Prefs(it) }?.let { prefs ->
+            if (prefs.steadyScreen) {
+                linkEnd(alwaysConnected = true, quietIfAlready = true)
+            } else if (prefs.restorePending) {
+                if (linkEnd(alwaysConnected = false, quietIfAlready = true)) prefs.restorePending = false
+            }
+        }
         keepAlive?.cancel()
         keepAlive = scope.launch {
             while (isActive && _state.value == State.READY) {

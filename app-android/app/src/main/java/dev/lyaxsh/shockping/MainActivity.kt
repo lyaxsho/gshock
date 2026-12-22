@@ -66,6 +66,22 @@ class MainActivity : ComponentActivity() {
      * This is phone-side only; nothing is written to the watch.
      */
     fun pairWatch() {
+        // Put the old watch's setting back (byte 4 = 06) before letting go of it.
+        if (prefs.steadyScreen) {
+            prefs.steadyScreen = false
+            if (WatchLink.state.value == WatchLink.State.READY) {
+                WatchLink.setLinkEnd(false) { ok ->
+                    if (!ok) prefs.restorePending = true
+                    runOnUiThread { startPairing() }
+                }
+                return
+            }
+            prefs.restorePending = true
+        }
+        startPairing()
+    }
+
+    private fun startPairing() {
         val cdm = getSystemService(CompanionDeviceManager::class.java)
         setLink(false)
         cdm.myAssociations.forEach { runCatching { cdm.disassociate(it.id) } }

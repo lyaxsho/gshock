@@ -33,4 +33,14 @@ class Prefs(context: Context) {
     var settingsOriginal: String?
         get() = sp.getString("settings_original", null)
         set(v) = sp.edit().putString("settings_original", v).apply()
+
+    /** Steady screen on connect: write byte 4 = 02 on every connect. Off by default. */
+    var steadyScreen: Boolean
+        get() = sp.getBoolean("steady_screen", false)
+        set(v) = sp.edit().putBoolean("steady_screen", v).apply()
+
+    /** Set when the steady screen was switched off while the watch was away: put 06 back on the next connect. */
+    var restorePending: Boolean
+        get() = sp.getBoolean("restore_pending", false)
+        set(v) = sp.edit().putBoolean("restore_pending", v).apply()
 }

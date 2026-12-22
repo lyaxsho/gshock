@@ -19,7 +19,7 @@ When a notification arrives from an app you picked, ShockPing makes your Casio G
 | `26eb002c` | `28` | keep-alive read, once a minute |
 | `26eb002d` | `09` + date and time (11 bytes) | only if "Sync time on connect" is on: once per connection, the same write Casio's app ends every connection with |
 | `26eb002c` | `11` | read the connection settings (button, and before plan B writes) |
-| `26eb002d` | `11` + 14 bytes | only from the plan B buttons: the block the watch just reported, with byte 4 changed 06 to 02 (try) or 02 to 06 (restore). Nothing else in it may differ. |
+| `26eb002d` | `11` + 14 bytes | only from "Watch screen while linked": the block the watch just reported, either unchanged (Finish handshake) or with byte 4 changed 06 to 02 (Steady screen) or 02 to 06 (restore). Nothing else in it may differ. |
 | `26eb002d` CCCD | notifications on | to read the watch's answers |
 
 Every write goes through `WatchProtocol.isAllowed`. It refuses anything else, and the unit tests check that.
@@ -73,6 +73,12 @@ reads the block fresh, saves it, and writes it back with only that bit cleared (
 Low odds: the GA-B2100 isn't an always-connected model, and CNCT may show whenever the link is up.
 
 Byte 12 bit 0x80 set means auto time sync is off (00 here, so it's on). Byte 13 is the minute past the hour it runs (0x1E = 30).
+
+Test results (2026-12-22): with byte 4 = 02 the watch showed OK, then a steady CNCT with a seconds counter while
+linked (normally CNCT blinks). A button press still ends the link. v0.3.7 adds:
+- **Finish handshake (no change):** writes the block back exactly as reported, to test whether that alone gives the steady screen.
+- **Steady screen on connect:** writes 02 on every connect; switching it off (or Change watch) puts 06 back,
+  right away if linked, otherwise on the next connect.
 
 ## Updates
 
