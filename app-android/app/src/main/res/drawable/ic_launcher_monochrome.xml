@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Original ShockPing mark: an eight-sided bezel with a ping in the middle. -->
+    <path android:pathData="M77.10,63.57 L63.57,77.10 L44.43,77.10 L30.90,63.57 L30.90,44.43 L44.43,30.90 L63.57,30.90 L77.10,44.43 Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="4"
+        android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M60.89,48.21 A9,9 0 0,1 60.89,59.79 M65.11,44.68 A14.5,14.5 0 0,1 65.11,63.32 M47.11,59.79 A9,9 0 0,1 47.11,48.21 M42.89,63.32 A14.5,14.5 0 0,1 42.89,44.68" android:strokeColor="#FFFFFFFF" android:strokeWidth="3"
+        android:strokeLineCap="round" android:fillColor="#00000000"/>
+    <path android:pathData="M50.4,54 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0" android:fillColor="#FFFFFFFF"/>
+</vector>
