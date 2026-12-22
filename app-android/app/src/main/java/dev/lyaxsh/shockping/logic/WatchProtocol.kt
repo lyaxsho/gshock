@@ -78,8 +78,9 @@ object WatchProtocol {
         return buildString {
             append("connection settings")
             if (b4 != null) append(", byte 4 = %02X (link-end bit %s)".format(b4, if (b4 and 0x04 != 0) "SET" else "clear"))
-            if (b12 != null) append(", auto time sync %s".format(if (b12 and 0x80 != 0) "on" else "off"))
-            u(14)?.let { append(", connection time $it min") }
+            // Byte 12 bit 7 SET means auto time sync is OFF (GShockAPI TimeAdjustmentIO). Byte 13 = minutes past the hour it syncs.
+            if (b12 != null) append(", auto time sync %s".format(if (b12 and 0x80 != 0) "off" else "on"))
+            u(13)?.let { append(", syncs at :%02d past the hour".format(it)) }
         }
     }
 

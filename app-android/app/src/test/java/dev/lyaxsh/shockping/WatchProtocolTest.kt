@@ -20,11 +20,16 @@ class WatchProtocolTest {
         // 11 may only be requested on 002c, never written to 002d
         assertFalse(WatchProtocol.isAllowed(WatchProtocol.SETTINGS, b(0x11, 0x0f, 0x0f, 0x0f, 0x06)))
         val d = WatchProtocol.describeConnectionSettings(
-            b(0x11, 0x0f, 0x0f, 0x0f, 0x06, 0, 0, 0, 0, 0, 0x01, 0, 0x80, 0x26, 0x0a)
+            // Laksh's GA-B2100, 2026-12-22
+            b(0x11, 0x0f, 0x0f, 0x0f, 0x06, 0, 0, 0, 0, 0, 0x01, 0, 0x00, 0x1e, 0x03)
         )
         assertTrue(d.contains("link-end bit SET"))
         assertTrue(d.contains("auto time sync on"))
-        assertTrue(d.contains("connection time 10 min"))
+        assertTrue(d.contains("syncs at :30"))
+        val off = WatchProtocol.describeConnectionSettings(
+            b(0x11, 0x0f, 0x0f, 0x0f, 0x06, 0, 0, 0, 0, 0, 0x01, 0, 0x80, 0x1e, 0x03)
+        )
+        assertTrue(off.contains("auto time sync off"))
     }
 
     @Test fun everythingElseIsRefused() {
