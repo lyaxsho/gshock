@@ -7,6 +7,11 @@ plugins {
 // Every CI build gets a higher versionCode (the GitHub Actions run number), so a new APK installs over the old one.
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
+// Fixed signing key, so each new build installs over the old one.
+// The key file is encrypted with a password that lives only in the repo secret SHOCKPING_KEY_PASSWORD.
+val signingPassword: String? = System.getenv("SHOCKPING_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val signingFile = rootProject.file("signing/shockping.p12")
+
 android {
     namespace = "dev.lyaxsh.shockping"
     compileSdk = 35
@@ -19,7 +24,22 @@ android {
         versionName = "0.3.$buildNumber"
     }
 
+    signingConfigs {
+        if (signingPassword != null && signingFile.exists()) {
+            create("shockping") {
+                storeFile = signingFile
+                storeType = "PKCS12"
+                storePassword = signingPassword
+                keyAlias = "shockping"
+                keyPassword = signingPassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfigs.findByName("shockping")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = false
         }
