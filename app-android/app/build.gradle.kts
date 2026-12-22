@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Every CI build gets a higher versionCode (the GitHub Actions run number), so a new APK installs over the old one.
+val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "dev.lyaxsh.shockping"
     compileSdk = 35
@@ -12,8 +15,8 @@ android {
         applicationId = "dev.lyaxsh.shockping"
         minSdk = 33
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber
+        versionName = "0.3.$buildNumber"
     }
 
     buildTypes {
@@ -30,6 +33,15 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+
+    // APK file named with its version, e.g. ShockPing-v0.3.12-debug.apk
+    applicationVariants.all {
+        val variant = this
+        outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+                "ShockPing-v${variant.versionName}-${variant.buildType.name}.apk"
+        }
     }
 }
 

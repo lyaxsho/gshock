@@ -109,7 +109,14 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("ShockPing", style = MaterialTheme.typography.headlineMedium)
+        val version = remember {
+            runCatching { activity.packageManager.getPackageInfo(activity.packageName, 0).versionName }.getOrNull()
+        }
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("ShockPing", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.width(8.dp))
+            Text("v${version ?: "?"}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp))
+        }
 
         Card(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
