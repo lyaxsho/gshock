@@ -57,13 +57,33 @@ jobs:
           fi
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
+      # Fonts (SIL Open Font License) come from Google Fonts' GitHub repo the first time, then live in the repo.
+      - name: Fonts
+        run: |
+          dir=app/src/main/res/font
+          if [ -f "$dir/inter.ttf" ] && [ -f "$dir/space_grotesk.ttf" ] && [ -f "$dir/jetbrains_mono.ttf" ]; then exit 0; fi
+          mkdir -p "$dir" fonts
+          base=https://github.com/google/fonts/raw/main/ofl
+          curl -fsSL -o "$dir/inter.ttf" "$base/inter/Inter%5Bopsz,wght%5D.ttf"
+          curl -fsSL -o "$dir/space_grotesk.ttf" "$base/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf"
+          curl -fsSL -o "$dir/jetbrains_mono.ttf" "$base/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf"
+          curl -fsSL -o fonts/OFL-Inter.txt "$base/inter/OFL.txt"
+          curl -fsSL -o fonts/OFL-SpaceGrotesk.txt "$base/spacegrotesk/OFL.txt"
+          curl -fsSL -o fonts/OFL-JetBrainsMono.txt "$base/jetbrainsmono/OFL.txt"
+          file "$dir"/*.ttf
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$dir" fonts
+          git commit -m "Add Inter, Space Grotesk and JetBrains Mono fonts (SIL Open Font License)"
+          git push origin HEAD:${{ github.head_ref || github.ref_name }}
+
       - name: Unit tests
         run: gradle --no-daemon testDebugUnitTest
       - name: Debug APK
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: ShockPing-v0.3.${{ github.run_number }}
+          name: ShockPing-v0.4.${{ github.run_number }}
           path: app-android/app/build/outputs/apk/debug/*.apk
 
       # Only signed builds get a public pre-release, so the direct link always installs as an update.
@@ -71,8 +91,17 @@ jobs:
         if: steps.key.outputs.signed == 'true'
         run: |
           apk=$(ls app/build/outputs/apk/debug/ShockPing-v*-debug.apk)
-          tag="shockping-v0.3.${{ github.run_number }}"
+          tag="shockping-v0.4.${{ github.run_number }}"
           gh release create "$tag" "$apk" --prerelease \
             --target "$(git rev-parse HEAD)" \
-            --title "ShockPing v0.3.${{ github.run_number }}" \
+            --title "ShockPing v0.4.${{ github.run_number }}" \
             --notes "Test build of ShockPing from pull request 2 (not merged). Install the APK over the previous signed ShockPing."
+
+      # Pictures of the main screens, attached to the release. Allowed to fail: it never blocks the APK.
+      - name: Screenshots
+        if: steps.key.outputs.signed == 'true'
+        continue-on-error: true
+        run: |
+          gradle --no-daemon -Pscreens testDebugUnitTest --tests "dev.lyaxsh.shockping.ScreenshotTest"
+          ls app/build/screens
+          gh release upload "shockping-v0.4.${{ github.run_number }}" app/build/screens/*.png --clobber

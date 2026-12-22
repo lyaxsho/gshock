@@ -1,95 +1,95 @@
 package dev.lyaxsh.shockping.ui
 
 import android.content.Intent
-import android.graphics.drawable.Drawable
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.core.graphics.drawable.toBitmap
 import dev.lyaxsh.shockping.LogBook
 import dev.lyaxsh.shockping.MainActivity
 import dev.lyaxsh.shockping.Prefs
 import dev.lyaxsh.shockping.ble.WatchLink
-import dev.lyaxsh.shockping.logic.BatteryBars
+import dev.lyaxsh.shockping.logic.AppRule
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Tab(val label: String) { HOME("Home"), APPS("Apps"), LOG("Log") }
+private enum class Tab(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.Filled.Home),
+    APPS("Apps", Icons.Filled.Notifications),
+    LOG("Log", Icons.AutoMirrored.Filled.List),
+}
 
 @Composable
 fun ShockPingApp(activity: MainActivity, prefs: Prefs) {
-    val dark = isSystemInDarkTheme()
-    val ctx = LocalContext.current
-    val colors = if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-    MaterialTheme(colorScheme = colors) {
-        var tab by remember { mutableStateOf(Tab.HOME) }
+    ShockPingTheme {
+        var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+        val snack = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        val say: (String) -> Unit = { msg -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg) } }
         Scaffold(
+            containerColor = Palette.Bg,
+            snackbarHost = {
+                SnackbarHost(snack) { Snackbar(it, containerColor = Palette.SurfaceHigh, contentColor = Palette.Text) }
+            },
             bottomBar = {
-                NavigationBar {
+                NavigationBar(containerColor = Palette.Surface) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
                             selected = tab == t,
                             onClick = { tab = t },
-                            icon = { Text(t.label.take(1), fontSize = 18.sp) },
+                            icon = { Icon(t.icon, null) },
                             label = { Text(t.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Palette.OnAccent, indicatorColor = Palette.Accent,
+                                selectedTextColor = Palette.Text, unselectedIconColor = Palette.TextDim, unselectedTextColor = Palette.TextDim,
+                            ),
                         )
                     }
                 }
             },
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
-                when (tab) {
-                    Tab.HOME -> HomeScreen(activity, prefs)
-                    Tab.APPS -> AppsScreen(prefs)
-                    Tab.LOG -> LogScreen()
+                Crossfade(tab, label = "tab") { t ->
+                    when (t) {
+                        Tab.HOME -> HomeScreen(activity, prefs, say) { tab = Tab.APPS }
+                        Tab.APPS -> AppsScreen(prefs)
+                        Tab.LOG -> {
+                            val lines by LogBook.lines.collectAsState()
+                            LogContent(lines) { LogBook.clear() }
+                        }
+                    }
                 }
             }
         }
@@ -97,218 +97,65 @@ fun ShockPingApp(activity: MainActivity, prefs: Prefs) {
 }
 
 @Composable
-private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
+private fun HomeScreen(activity: MainActivity, prefs: Prefs, say: (String) -> Unit, goToApps: () -> Unit) {
     val state by WatchLink.state.collectAsState()
+    val since by WatchLink.connectedSince.collectAsState()
     val charge by WatchLink.lastCharge.collectAsState()
-    var linkOn by remember { mutableStateOf(prefs.linkWanted) }
+    val lastBeep by WatchLink.lastBeep.collectAsState()
+    var keepLinked by remember { mutableStateOf(prefs.linkWanted) }
     var night by remember { mutableStateOf(prefs.nightMode) }
+    var steady by remember { mutableStateOf(prefs.autoHandshake) }
     var timeSync by remember { mutableStateOf(prefs.timeSync) }
-    val address = activity.watchAddress.value
-    val listenerOn = activity.listenerOn.value
-
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        val version = remember {
-            runCatching { activity.packageManager.getPackageInfo(activity.packageName, 0).versionName }.getOrNull()
-        }
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("ShockPing", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.width(8.dp))
-            Text("v${version ?: "?"}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp))
-        }
-
-        Card(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                val (dot, text) = when (state) {
-                    WatchLink.State.READY -> Color(0xFF2E7D32) to "Connected. Beeps go through."
-                    WatchLink.State.SETTING_UP -> Color(0xFFF9A825) to "Connecting…"
-                    WatchLink.State.WAITING_FOR_WATCH -> Color(0xFFF9A825) to "Waiting for the watch. Hold its button until CNCT, or wait for an auto-sync."
-                    WatchLink.State.SLEEPING -> Color(0xFF5C6BC0) to "Night mode until 6:25 AM."
-                    WatchLink.State.OFF -> Color(0xFF9E9E9E) to "Link is off."
-                }
-                Box(Modifier.size(14.dp).background(dot, CircleShape))
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(text, style = MaterialTheme.typography.bodyLarge)
-                    charge?.let { BatteryRow(BatteryBars.fromCondition(it)) }
-                }
-            }
-        }
-
-        Step(
-            title = "1. Pair the watch",
-            body = address?.let { "Paired: $it" } ?: "Hold the watch's lower-left button until CNCT flashes, then tap Pair.",
-            action = if (address == null) "Pair" else "Change",
-            onAction = { linkOn = false; activity.pairWatch() },
-        )
-        Step(
-            title = "2. Notification access",
-            body = if (listenerOn) "On. ShockPing only reads which app a notification came from." else "Needed so ShockPing sees notifications arrive.",
-            action = if (listenerOn) null else "Turn on",
-            onAction = { activity.openNotificationAccess() },
-        )
-        Step(
-            title = "3. Pick apps",
-            body = "${prefs.selectedApps.size} app(s) picked. Change them on the Apps tab.",
-            action = null,
-            onAction = {},
-        )
-
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ToggleRow("Keep the watch linked", "Runs in the background with a small notification.", linkOn) {
-                    linkOn = it
-                    activity.setLink(it)
-                }
-                ToggleRow("Night mode", "Drops the link 11 PM to 6:25 AM to save the watch's battery.", night) {
-                    night = it
-                    prefs.nightMode = it
-                }
-                ToggleRow(
-                    "Sync time on connect",
-                    "Writes the phone's time once per connection, the same write Casio's app sends. May stop CNCT blinking.",
-                    timeSync,
-                ) {
-                    timeSync = it
-                    prefs.timeSync = it
-                    if (it) WatchLink.syncTime("switched on")
-                }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { linkOn = true; activity.connectNow() },
-                enabled = address != null && state != WatchLink.State.READY && state != WatchLink.State.SETTING_UP,
-                modifier = Modifier.weight(1f).height(48.dp),
-            ) { Text("Connect now") }
-            OutlinedButton(
-                onClick = { linkOn = false; activity.setLink(false) },
-                enabled = state != WatchLink.State.OFF,
-                modifier = Modifier.weight(1f).height(48.dp),
-            ) { Text("Disconnect") }
-        }
-        Text(
-            "Connect now: hold the watch button until CNCT, then tap. Disconnect ends the link cleanly; don't force-stop the app.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        Button(
-            onClick = { activity.testBeep() },
-            enabled = state == WatchLink.State.READY,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text("Test beep") }
-        Text(
-            "Max one beep every 10 seconds, so a busy group chat can't spam the watch.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        OutlinedButton(
-            onClick = { WatchLink.readConnectionSettings() },
-            enabled = state == WatchLink.State.READY,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Read connection settings (read-only)") }
-
-        PlanBSection(prefs, state)
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1_000) } }
+    val haptics = LocalHapticFeedback.current
+    val version = remember {
+        runCatching { activity.packageManager.getPackageInfo(activity.packageName, 0).versionName }.getOrNull() ?: "?"
     }
-}
-
-/** The watch screen while linked: the no-change handshake (steady CNCT with seconds), on every connect or by hand. */
-@Composable
-private fun PlanBSection(prefs: Prefs, state: WatchLink.State) {
-    var auto by remember { mutableStateOf(prefs.autoHandshake) }
     val ready = state == WatchLink.State.READY
-    Text("Watch screen while linked", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-    ToggleRow(
-        "Steady CNCT with seconds",
-        "After each connect, ShockPing sends the watch its own settings back, unchanged, like Casio's app does. " +
-            "The watch shows OK, then a steady CNCT with seconds instead of blinking. Nothing on the watch changes.",
-        auto,
-    ) {
-        auto = it
-        prefs.autoHandshake = it
-        if (it && ready) WatchLink.finishHandshake()
-    }
-    OutlinedButton(
-        onClick = { WatchLink.finishHandshake() },
-        enabled = ready,
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text("Do it now") }
-    OutlinedButton(
-        onClick = { WatchLink.setLinkEnd(false) },
-        enabled = ready,
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text("Restore original setting (06)") }
-    Text(
-        "Only needed if an old build changed the watch to 02. It does nothing when the watch already has 06.",
-        style = MaterialTheme.typography.bodySmall,
+
+    HomeContent(
+        HomeUi(
+            version = version, state = state, connectedSince = since, now = now, chargeRaw = charge,
+            lastBeep = lastBeep, paired = activity.watchAddress.value != null, listenerOn = activity.listenerOn.value,
+            appsPicked = prefs.selectedApps.size, keepLinked = keepLinked, nightMode = night,
+            steadyScreen = steady, timeSync = timeSync,
+        ),
+        HomeActions(
+            pair = { keepLinked = false; activity.pairWatch() },
+            openAccess = { activity.openNotificationAccess() },
+            goToApps = goToApps,
+            connect = { keepLinked = true; activity.connectNow() },
+            disconnect = { keepLinked = false; activity.setLink(false); say("Link turned off") },
+            testBeep = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                activity.testBeep()
+                say("Beep sent to the watch")
+            },
+            setKeepLinked = { keepLinked = it; activity.setLink(it) },
+            setNight = { night = it; prefs.nightMode = it },
+            setSteady = {
+                steady = it; prefs.autoHandshake = it
+                if (it && ready) WatchLink.finishHandshake()
+            },
+            setTimeSync = {
+                timeSync = it; prefs.timeSync = it
+                if (it) WatchLink.syncTime("switched on")
+            },
+            readSettings = { WatchLink.readConnectionSettings(); say("Asked the watch. The answer is in the Log.") },
+            handshakeNow = { WatchLink.finishHandshake(); say("Sent. The watch should show OK, then a steady CNCT.") },
+            restore06 = { WatchLink.setLinkEnd(false); say("Checking the setting. The result is in the Log.") },
+        ),
     )
 }
-
-/** Five segments, like the battery level in CASIO WATCHES. */
-@Composable
-private fun BatteryRow(estimate: BatteryBars.Estimate) {
-    val fill = when (estimate.bars) {
-        1 -> Color(0xFFC62828)
-        2 -> Color(0xFFF9A825)
-        else -> Color(0xFF2E7D32)
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-        Text("Watch battery ", style = MaterialTheme.typography.bodySmall)
-        Row(
-            Modifier.background(MaterialTheme.colorScheme.outline, RoundedCornerShape(3.dp)).padding(2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            for (i in 1..5) {
-                Box(
-                    Modifier.size(width = 10.dp, height = 14.dp).background(
-                        if (i <= estimate.bars) fill else MaterialTheme.colorScheme.surface,
-                        RoundedCornerShape(1.dp),
-                    )
-                )
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            if (estimate.exact) "${estimate.bars}/5" else "1-2/5 (low)",
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
-}
-
-@Composable
-private fun Step(title: String, body: String, action: String?, onAction: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(body, style = MaterialTheme.typography.bodyMedium)
-            }
-            if (action != null) OutlinedButton(onClick = onAction) { Text(action) }
-        }
-    }
-}
-
-@Composable
-private fun ToggleRow(title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(body, style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-private data class AppRow(val pkg: String, val label: String, val icon: Drawable?)
 
 @Composable
 private fun AppsScreen(prefs: Prefs) {
     val ctx = LocalContext.current
-    var apps by remember { mutableStateOf<List<AppRow>>(emptyList()) }
+    var apps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
     var selected by remember { mutableStateOf(prefs.selectedApps) }
-    var query by remember { mutableStateOf("") }
+    var rules by remember { mutableStateOf(prefs.selectedApps.associateWith { prefs.rule(it) }) }
 
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) {
@@ -320,65 +167,26 @@ private fun AppsScreen(prefs: Prefs) {
                 .filter { it != ctx.packageName }
                 .map { pkg ->
                     val info = pm.getApplicationInfo(pkg, 0)
-                    AppRow(pkg, pm.getApplicationLabel(info).toString(), runCatching { pm.getApplicationIcon(pkg) }.getOrNull())
+                    AppItem(
+                        pkg, pm.getApplicationLabel(info).toString(),
+                        runCatching { pm.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull(),
+                        prefs.seen(pkg),
+                    )
                 }
-                .sortedBy { it.label.lowercase() }
         }
+        loading = false
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(16.dp))
-        Text("Which apps beep the watch?", style = MaterialTheme.typography.titleLarge)
-        OutlinedTextField(
-            value = query, onValueChange = { query = it },
-            label = { Text("Search") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        )
-        val shown = apps
-            .filter { query.isBlank() || it.label.contains(query, ignoreCase = true) }
-            .sortedByDescending { it.pkg in selected }
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(shown, key = { it.pkg }) { app ->
-                val on = app.pkg in selected
-                Row(
-                    Modifier.fillMaxWidth().clickable {
-                        selected = if (on) selected - app.pkg else selected + app.pkg
-                        prefs.selectedApps = selected
-                    }.padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    app.icon?.let {
-                        Image(it.toBitmap(96, 96).asImageBitmap(), null, Modifier.size(36.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text(app.label, Modifier.weight(1f))
-                    Checkbox(checked = on, onCheckedChange = {
-                        selected = if (it) selected + app.pkg else selected - app.pkg
-                        prefs.selectedApps = selected
-                    })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LogScreen() {
-    val lines by LogBook.lines.collectAsState()
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Log", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = { LogBook.clear() }) { Text("Clear") }
-        }
-        Text(
-            "Connects, drops (with how long the link lasted and the watch's raw charge value) and every beep.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Spacer(Modifier.height(8.dp))
-        LazyColumn(Modifier.fillMaxSize(), reverseLayout = true) {
-            items(lines.reversed()) { line ->
-                Text(line, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp))
-            }
-        }
-    }
+    AppsContent(
+        apps = apps, loading = loading, selected = selected, rules = rules,
+        onToggle = { pkg, on ->
+            selected = if (on) selected + pkg else selected - pkg
+            prefs.selectedApps = selected
+            if (on) rules = rules + (pkg to prefs.rule(pkg))
+        },
+        onRule = { pkg, rule: AppRule ->
+            prefs.setRule(pkg, rule)
+            rules = rules + (pkg to rule)
+        },
+    )
 }

@@ -2,6 +2,7 @@ package dev.lyaxsh.shockping
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.lyaxsh.shockping.logic.AppRule
 
 /** Small settings store: the paired watch, the chosen apps and night mode. */
 class Prefs(context: Context) {
@@ -48,4 +49,14 @@ class Prefs(context: Context) {
     var autoHandshake: Boolean
         get() = sp.getBoolean("auto_handshake", true)
         set(v) = sp.edit().putBoolean("auto_handshake", v).apply()
+
+    /** One app's beep pattern and VIP filter. */
+    fun rule(pkg: String): AppRule = AppRule.decode(sp.getString("rule_$pkg", null))
+
+    fun setRule(pkg: String, rule: AppRule) = sp.edit().putString("rule_$pkg", rule.encode()).apply()
+
+    /** How many notifications an app has posted since ShockPing got access (app name only), to sort the Apps list. */
+    fun seen(pkg: String): Int = sp.getInt("seen_$pkg", 0)
+
+    fun bumpSeen(pkg: String) = sp.edit().putInt("seen_$pkg", seen(pkg) + 1).apply()
 }

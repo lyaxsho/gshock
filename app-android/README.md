@@ -81,6 +81,20 @@ back **unchanged** (06), so changing byte 4 isn't needed:
   exactly as it is, as Casio's app does. The watch shows OK, then a steady CNCT with a seconds counter.
 - The 02 switch is gone. A build that had it on puts 06 back on the next connect.
 
+## Apps: beep patterns and VIP filter
+
+Tick an app on the Apps tab, then pick how it beeps: 1, 2 or 3 chirps, or Ring for calls (a chirp every 2 seconds
+until the call is answered or ends, at most 15 chirps). A ringing call is spotted by its call category plus its
+full-screen ring screen. With **Only beep for VIPs** on, the app beeps only when the notification's title or text
+contains one of your names or words. That check happens on the phone; the text is never saved, sent or logged.
+The 10-second spam cap still applies to messages, not to calls.
+
+## Look
+
+True dark theme with one teal accent. Fonts: Space Grotesk (headings), Inter (text), JetBrains Mono (Log), all
+SIL Open Font License, fetched once by CI into `app/src/main/res/font` (licences in `fonts/`). For a local build
+before that, run the "Fonts" step of the workflow by hand. The app icon is an original eight-sided bezel with a ping.
+
 ## Updates
 
 Builds are signed with a fixed key when the repo secret `SHOCKPING_KEY_PASSWORD` exists. The first such build makes

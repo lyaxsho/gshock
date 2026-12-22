@@ -104,7 +104,7 @@ class WatchLinkService : Service() {
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("ShockPing")
             .setContentText(text)
             .setOngoing(true)

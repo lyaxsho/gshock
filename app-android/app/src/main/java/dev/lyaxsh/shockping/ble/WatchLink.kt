@@ -18,6 +18,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +47,10 @@ object WatchLink {
 
     private const val KEEP_ALIVE_MS = 60_000L
     private const val OP_TIMEOUT_MS = 5_000L
-    private const val OFF_DELAY_MS = 1_500L
+    private const val CHIRP_ON_MS = 300L      // 01 02 starts the chirp, 01 00 a moment later resets it
+    private const val CHIRP_GAP_MS = 700L     // pause between chirps of one pattern
+    private const val RING_GAP_MS = 2_000L    // calls: one chirp every 2 s
+    private const val RING_MAX = 15           // hard cap: about 30 s of ringing
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val ops = Mutex()
@@ -56,6 +61,16 @@ object WatchLink {
 
     private val _state = MutableStateFlow(State.OFF)
     val state: StateFlow<State> = _state
+
+    private val _connectedSince = MutableStateFlow<Long?>(null)
+    /** When the current link came up (for the live timer on Home), null when not linked. */
+    val connectedSince: StateFlow<Long?> = _connectedSince
+
+    private val _lastBeep = MutableStateFlow<Pair<String, Long>?>(null)
+    /** The last beep sent: what it was for, and when. */
+    val lastBeep: StateFlow<Pair<String, Long>?> = _lastBeep
+
+    private val ringJobs = mutableMapOf<String, Job>()
 
     private val _lastCharge = MutableStateFlow<Int?>(null)
     /** Raw charge value from the watch-condition reply (byte 1 of `28 …`), not the 1–5 bars. */
@@ -242,19 +257,68 @@ object WatchLink {
         LogBook.add("Disconnected by you")
     }
 
-    /** Beep the watch once. Returns false if it isn't connected right now. */
-    fun beep(reason: String): Boolean {
+    /** One chirp: `01 02`, then `01 00`. The off write always goes out, even if the pattern is cancelled. */
+    private suspend fun chirp(): Boolean {
+        val on = write(WatchProtocol.SETTINGS, WatchProtocol.FIND_ME_ON, withResponse = true)
+        try {
+            delay(CHIRP_ON_MS)
+        } finally {
+            if (on) withContext(NonCancellable) { write(WatchProtocol.SETTINGS, WatchProtocol.FIND_ME_OFF, withResponse = true) }
+        }
+        return on
+    }
+
+    /** Beep the watch [chirps] times (1-3). Returns false if it isn't connected right now. */
+    fun beep(reason: String, chirps: Int = 1): Boolean {
         if (_state.value != State.READY) {
             LogBook.add("Missed beep ($reason): watch not connected")
             return false
         }
+        val n = chirps.coerceIn(1, 3)
         scope.launch {
-            val on = write(WatchProtocol.SETTINGS, WatchProtocol.FIND_ME_ON, withResponse = true)
-            LogBook.add("Beep ($reason): 01 02 ${if (on) "sent" else "FAILED"}")
-            delay(OFF_DELAY_MS)
-            if (on) write(WatchProtocol.SETTINGS, WatchProtocol.FIND_ME_OFF, withResponse = true)
+            var sent = 0
+            for (i in 0 until n) {
+                if (!chirp()) break
+                sent++
+                if (i < n - 1) delay(CHIRP_GAP_MS)
+            }
+            LogBook.add("Beep ($reason): $sent of $n chirp${if (n > 1) "s" else ""} sent")
+            if (sent > 0) _lastBeep.value = reason to System.currentTimeMillis()
         }
         return true
+    }
+
+    /** Calls: a chirp every 2 s until [stopRing] with the same [key], at most 15 chirps. */
+    fun ring(key: String, reason: String): Boolean {
+        if (_state.value != State.READY) {
+            LogBook.add("Missed ring ($reason): watch not connected")
+            return false
+        }
+        synchronized(ringJobs) {
+            if (ringJobs[key]?.isActive == true) return true
+            val job = scope.launch {
+                LogBook.add("Ring ($reason): started")
+                _lastBeep.value = "$reason (call)" to System.currentTimeMillis()
+                var n = 0
+                while (n < RING_MAX) {
+                    if (!chirp()) break
+                    n++
+                    delay(RING_GAP_MS)
+                }
+                LogBook.add("Ring ($reason): stopped after $n chirps${if (n >= RING_MAX) " (30 s cap)" else ""}")
+            }
+            ringJobs[key] = job
+            job.invokeOnCompletion { synchronized(ringJobs) { if (ringJobs[key] === job) ringJobs.remove(key) } }
+        }
+        return true
+    }
+
+    fun stopRing(key: String) {
+        val job = synchronized(ringJobs) { ringJobs.remove(key) } ?: return
+        if (job.isActive) {
+            job.cancel()
+            LogBook.add("Ring stopped: the call was answered or ended")
+        }
     }
 
     // ---- GATT plumbing: one operation at a time, each waits for its callback ----
@@ -336,6 +400,7 @@ object WatchLink {
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     connectedAt = System.currentTimeMillis()
+                    _connectedSince.value = connectedAt
                     LogBook.add("Connected (status $status)")
                     if (_state.value == State.SLEEPING) {
                         g.disconnect()
@@ -349,6 +414,7 @@ object WatchLink {
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     keepAlive?.cancel()
+                    _connectedSince.value = null
                     WatchProtocol.lastSettingsRead = null
                     pending?.complete(-1)
                     if (connectedAt > 0) {
