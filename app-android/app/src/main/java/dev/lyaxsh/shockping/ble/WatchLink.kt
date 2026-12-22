@@ -1,0 +1,225 @@
+package dev.lyaxsh.shockping.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.content.Context
+import dev.lyaxsh.shockping.LogBook
+import dev.lyaxsh.shockping.logic.WatchProtocol
+import dev.lyaxsh.shockping.logic.WatchProtocol.hex
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
+
+/**
+ * The one Bluetooth link to the watch.
+ *
+ * - Connects with autoConnect, so Android reconnects by itself whenever the watch shows up
+ *   (a button hold or one of its 4 auto-syncs a day).
+ * - Once connected: notifications on for 26eb002d, then a keep-alive read (`28`) once a minute.
+ * - beep(): `01 02` to 26eb002d, then `01 00` a moment later.
+ * - Every write goes through [write], which refuses anything [WatchProtocol.isAllowed] doesn't list.
+ */
+@SuppressLint("MissingPermission") // the UI asks for BLUETOOTH_CONNECT before the link starts
+object WatchLink {
+    enum class State { OFF, WAITING_FOR_WATCH, SETTING_UP, READY, SLEEPING }
+
+    private const val KEEP_ALIVE_MS = 60_000L
+    private const val OP_TIMEOUT_MS = 5_000L
+    private const val OFF_DELAY_MS = 1_500L
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val ops = Mutex()
+    private var pending: CompletableDeferred<Int>? = null
+    private var gatt: BluetoothGatt? = null
+    private var keepAlive: Job? = null
+    private var connectedAt: Long = 0
+
+    private val _state = MutableStateFlow(State.OFF)
+    val state: StateFlow<State> = _state
+
+    private val _lastCharge = MutableStateFlow<Int?>(null)
+    /** Raw charge value from the watch-condition reply (byte 1 of `28 …`), not the 1–5 bars. */
+    val lastCharge: StateFlow<Int?> = _lastCharge
+
+    /** Start (or re-arm) the auto-reconnecting link to [address]. */
+    fun start(context: Context, address: String) {
+        val current = gatt
+        if (current != null && current.device.address.equals(address, ignoreCase = true)) {
+            if (_state.value == State.SLEEPING || _state.value == State.OFF) {
+                _state.value = State.WAITING_FOR_WATCH
+                current.connect()
+                LogBook.add("Link armed, waiting for the watch (hold the button or wait for its auto-sync)")
+            }
+            return
+        }
+        stop()
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+        if (adapter == null || !adapter.isEnabled) {
+            LogBook.add("Bluetooth is off; link not started")
+            return
+        }
+        val device = adapter.getRemoteDevice(address.uppercase())
+        _state.value = State.WAITING_FOR_WATCH
+        gatt = device.connectGatt(context.applicationContext, true, callback, BluetoothDevice.TRANSPORT_LE)
+        LogBook.add("Link armed for $address, waiting for the watch")
+    }
+
+    /** Drop the link but keep it ready to re-arm (night mode). */
+    fun sleep() {
+        if (_state.value == State.SLEEPING || gatt == null) return
+        _state.value = State.SLEEPING
+        keepAlive?.cancel()
+        gatt?.disconnect()
+        LogBook.add("Night mode: link dropped until morning")
+    }
+
+    fun stop() {
+        keepAlive?.cancel()
+        gatt?.let {
+            it.disconnect()
+            it.close()
+        }
+        gatt = null
+        _state.value = State.OFF
+    }
+
+    /** Beep the watch once. Returns false if it isn't connected right now. */
+    fun beep(reason: String): Boolean {
+        if (_state.value != State.READY) {
+            LogBook.add("Missed beep ($reason): watch not connected")
+            return false
+        }
+        scope.launch {
+            val on = write(WatchProtocol.SETTINGS, WatchProtocol.FIND_ME_ON, withResponse = true)
+            LogBook.add("Beep ($reason): 01 02 ${if (on) "sent" else "FAILED"}")
+            delay(OFF_DELAY_MS)
+            if (on) write(WatchProtocol.SETTINGS, WatchProtocol.FIND_ME_OFF, withResponse = true)
+        }
+        return true
+    }
+
+    // ---- GATT plumbing: one operation at a time, each waits for its callback ----
+
+    private suspend fun write(uuid: UUID, value: ByteArray, withResponse: Boolean): Boolean {
+        if (!WatchProtocol.isAllowed(uuid, value)) {
+            LogBook.add("REFUSED write ${hex(value)} to $uuid")
+            return false
+        }
+        return ops.withLock {
+            val g = gatt ?: return@withLock false
+            val ch = g.getService(WatchProtocol.SERVICE)?.getCharacteristic(uuid) ?: return@withLock false
+            val type = if (withResponse) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            val done = CompletableDeferred<Int>().also { pending = it }
+            val rc = g.writeCharacteristic(ch, value, type)
+            if (rc != BluetoothStatusCodes.SUCCESS) {
+                pending = null
+                LogBook.add("Write ${hex(value)} not queued (code $rc)")
+                return@withLock false
+            }
+            val status = withTimeoutOrNull(OP_TIMEOUT_MS) { done.await() }
+            pending = null
+            status == BluetoothGatt.GATT_SUCCESS
+        }
+    }
+
+    private suspend fun enableNotifications(): Boolean = ops.withLock {
+        val g = gatt ?: return@withLock false
+        val ch = g.getService(WatchProtocol.SERVICE)?.getCharacteristic(WatchProtocol.SETTINGS)
+            ?: return@withLock false
+        g.setCharacteristicNotification(ch, true)
+        val cccd = ch.getDescriptor(WatchProtocol.CCCD) ?: return@withLock false
+        val done = CompletableDeferred<Int>().also { pending = it }
+        val rc = g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        if (rc != BluetoothStatusCodes.SUCCESS) {
+            pending = null
+            return@withLock false
+        }
+        val status = withTimeoutOrNull(OP_TIMEOUT_MS) { done.await() }
+        pending = null
+        status == BluetoothGatt.GATT_SUCCESS
+    }
+
+    private fun setUp() = scope.launch {
+        val g = gatt ?: return@launch
+        if (g.getService(WatchProtocol.SERVICE)?.getCharacteristic(WatchProtocol.SETTINGS) == null) {
+            LogBook.add("Casio service not found on this device; doing nothing")
+            return@launch
+        }
+        if (!enableNotifications()) LogBook.add("Could not switch on watch answers (beeps may still work)")
+        _state.value = State.READY
+        LogBook.add("READY: beeps go through now")
+        keepAlive?.cancel()
+        keepAlive = scope.launch {
+            while (isActive && _state.value == State.READY) {
+                write(WatchProtocol.READ_REQUEST, WatchProtocol.KEEP_ALIVE, withResponse = false)
+                delay(KEEP_ALIVE_MS)
+            }
+        }
+    }
+
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            when (newState) {
+                BluetoothProfile.STATE_CONNECTED -> {
+                    connectedAt = System.currentTimeMillis()
+                    LogBook.add("Connected (status $status)")
+                    if (_state.value == State.SLEEPING) {
+                        g.disconnect()
+                        return
+                    }
+                    _state.value = State.SETTING_UP
+                    g.discoverServices()
+                }
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    keepAlive?.cancel()
+                    pending?.complete(-1)
+                    val mins = if (connectedAt > 0) (System.currentTimeMillis() - connectedAt) / 60_000 else 0
+                    LogBook.add("Dropped after ${mins} min (status $status), last charge value ${_lastCharge.value ?: "?"}")
+                    connectedAt = 0
+                    if (_state.value == State.SLEEPING || _state.value == State.OFF) return
+                    _state.value = State.WAITING_FOR_WATCH
+                    g.connect() // re-arm autoConnect: Android reconnects when the watch shows up again
+                }
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS) setUp() else LogBook.add("Service discovery failed ($status)")
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            pending?.complete(status)
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            pending?.complete(status)
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            if (value.isNotEmpty() && (value[0].toInt() and 0xFF) == WatchProtocol.CONDITION_CODE && value.size > 1) {
+                _lastCharge.value = value[1].toInt() and 0xFF
+                return // once a minute; only the drop line logs it, to keep the log readable
+            }
+            LogBook.add("Watch: ${hex(value)} (${WatchProtocol.describe(value)})")
+        }
+    }
+}
