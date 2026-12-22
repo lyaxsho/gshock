@@ -73,27 +73,41 @@ object WatchLink {
         }
     }
 
-    /** Start (or re-arm) the auto-reconnecting link to [address]. */
-    fun start(context: Context, address: String) {
-        val current = gatt
-        if (current != null && current.device.address.equals(address, ignoreCase = true)) {
-            if (_state.value == State.SLEEPING || _state.value == State.OFF) {
-                _state.value = State.WAITING_FOR_WATCH
-                current.connect()
-                LogBook.add("Link armed, waiting for the watch (hold the button or wait for its auto-sync)")
-            }
-            return
-        }
-        stop()
-        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private var appContext: Context? = null
+    private var address: String? = null
+
+    /**
+     * Start the link to [address]. [fast] tries a direct connection first, which catches the watch's
+     * short CNCT window quickly; if that fails, the link falls back to Android's background reconnect.
+     */
+    fun start(context: Context, address: String, fast: Boolean = true) {
+        appContext = context.applicationContext
+        this.address = address.uppercase()
+        val s = _state.value
+        if (gatt != null && (s == State.READY || s == State.SETTING_UP)) return
+        if (gatt != null && s == State.WAITING_FOR_WATCH && !fast) return
+        open(autoConnect = !fast)
+    }
+
+    /** A fresh GATT client every time: a reused one can be stale after a drop or a force-stop. */
+    private fun open(autoConnect: Boolean) {
+        val ctx = appContext ?: return
+        val addr = address ?: return
+        gatt?.close()
+        gatt = null
+        val adapter = ctx.getSystemService(BluetoothManager::class.java)?.adapter
         if (adapter == null || !adapter.isEnabled) {
+            _state.value = State.OFF
             LogBook.add("Bluetooth is off; link not started")
             return
         }
-        val device = adapter.getRemoteDevice(address.uppercase())
+        val device = adapter.getRemoteDevice(addr)
         _state.value = State.WAITING_FOR_WATCH
-        gatt = device.connectGatt(context.applicationContext, true, callback, BluetoothDevice.TRANSPORT_LE)
-        LogBook.add("Link armed for $address, waiting for the watch")
+        gatt = device.connectGatt(ctx, autoConnect, callback, BluetoothDevice.TRANSPORT_LE)
+        LogBook.add(
+            if (autoConnect) "Waiting for the watch in the background (button hold or auto-sync)"
+            else "Connecting now (hold the watch button until CNCT if it isn't already)"
+        )
     }
 
     /** Drop the link but keep it ready to re-arm (night mode). */
@@ -105,14 +119,21 @@ object WatchLink {
         LogBook.add("Night mode: link dropped until morning")
     }
 
+    /** Clean disconnect: the watch gets a proper "goodbye" before the client is closed. */
     fun stop() {
         keepAlive?.cancel()
-        gatt?.let {
-            it.disconnect()
-            it.close()
-        }
-        gatt = null
+        val g = gatt ?: run { _state.value = State.OFF; return }
+        val wasLinked = _state.value == State.READY || _state.value == State.SETTING_UP
         _state.value = State.OFF
+        g.disconnect()
+        scope.launch {
+            delay(if (wasLinked) 1_000 else 0)
+            if (gatt === g) {
+                g.close()
+                gatt = null
+            }
+        }
+        LogBook.add("Disconnected by you")
     }
 
     /** Beep the watch once. Returns false if it isn't connected right now. */
@@ -138,6 +159,7 @@ object WatchLink {
             return false
         }
         return ops.withLock {
+            if (_state.value != State.READY) return@withLock false // only on a confirmed, set-up link
             val g = gatt ?: return@withLock false
             val ch = g.getService(WatchProtocol.SERVICE)?.getCharacteristic(uuid) ?: return@withLock false
             val type = if (withResponse) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
@@ -193,6 +215,7 @@ object WatchLink {
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (g !== gatt) { g.close(); return } // a late callback from an old, replaced client
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     connectedAt = System.currentTimeMillis()
@@ -202,17 +225,27 @@ object WatchLink {
                         return
                     }
                     _state.value = State.SETTING_UP
-                    g.discoverServices()
+                    scope.launch {
+                        delay(600) // bonded devices often need a moment before discovery works
+                        if (gatt === g) g.discoverServices()
+                    }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     keepAlive?.cancel()
                     pending?.complete(-1)
-                    val mins = if (connectedAt > 0) (System.currentTimeMillis() - connectedAt) / 60_000 else 0
-                    LogBook.add("Dropped after ${mins} min (status $status), last charge value ${_lastCharge.value ?: "?"}")
+                    if (connectedAt > 0) {
+                        val mins = (System.currentTimeMillis() - connectedAt) / 60_000
+                        LogBook.add("Dropped after $mins min (status $status), last charge value ${_lastCharge.value ?: "?"}")
+                    } else if (_state.value == State.WAITING_FOR_WATCH) {
+                        LogBook.add("Watch not found yet (status $status); waiting in the background")
+                    }
                     connectedAt = 0
-                    if (_state.value == State.SLEEPING || _state.value == State.OFF) return
-                    _state.value = State.WAITING_FOR_WATCH
-                    g.connect() // re-arm autoConnect: Android reconnects when the watch shows up again
+                    if (_state.value == State.SLEEPING || _state.value == State.OFF) {
+                        if (_state.value == State.OFF && gatt === g) { g.close(); gatt = null }
+                        return
+                    }
+                    // Fresh client in background mode: Android reconnects when the watch shows up again.
+                    scope.launch { open(autoConnect = true) }
                 }
             }
         }

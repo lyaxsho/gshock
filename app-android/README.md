@@ -37,7 +37,9 @@ firmware updates and settings restores.
 2. **Pair:** hold the watch's lower-left button until CNCT flashes, then tap **Pair** and pick `CASIO GA-B2100`.
 3. **Notification access:** tap **Turn on** and allow ShockPing. It only reads which app a notification came from.
 4. **Apps tab:** tick the apps that should beep, for example WhatsApp or Phone.
-5. **Keep the watch linked:** switch it on. If it says "Waiting for the watch", hold the button until CNCT once more.
+5. **Keep the watch linked:** switch it on. If it says "Waiting for the watch", hold the button until CNCT and tap **Connect now**.
+   To end the link, use **Disconnect**, not a force-stop. If the watch shows ERR, its CNCT window ran out before an
+   app finished connecting; it's harmless, just hold the button again and tap **Connect now**.
 6. **Test beep:** once the dot is green, tap it. The watch should chirp.
 7. Send yourself a message from a ticked app.
 

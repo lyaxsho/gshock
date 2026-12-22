@@ -58,7 +58,7 @@ class WatchLinkService : Service() {
             return START_NOT_STICKY
         }
         if (!(prefs.nightMode && NightWindow.DEFAULT.contains(LocalTime.now()))) {
-            WatchLink.start(this, address)
+            WatchLink.start(this, address, fast = intent?.getBooleanExtra(EXTRA_FAST, true) ?: true)
         }
         return START_STICKY
     }
@@ -71,7 +71,7 @@ class WatchLinkService : Service() {
             if (address != null) {
                 if (night && WatchLink.state.value != WatchLink.State.SLEEPING) WatchLink.sleep()
                 if (!night && (WatchLink.state.value == WatchLink.State.SLEEPING || WatchLink.state.value == WatchLink.State.OFF)) {
-                    WatchLink.start(this, address)
+                    WatchLink.start(this, address, fast = false)
                 }
             }
             delay(60_000)
@@ -115,9 +115,12 @@ class WatchLinkService : Service() {
     companion object {
         private const val CHANNEL = "link"
         private const val NOTIF_ID = 1
+        private const val EXTRA_FAST = "fast"
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, WatchLinkService::class.java))
+        fun start(context: Context, fast: Boolean = true) {
+            context.startForegroundService(
+                Intent(context, WatchLinkService::class.java).putExtra(EXTRA_FAST, fast)
+            )
         }
 
         fun stop(context: Context) {

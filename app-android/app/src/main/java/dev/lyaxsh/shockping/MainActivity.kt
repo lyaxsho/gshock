@@ -35,6 +35,8 @@ class MainActivity : ComponentActivity() {
         prefs = Prefs(this)
         restoreAssociation()
         askPermissions()
+        // After a force-stop or a reboot nothing is running: bring the link back if it was meant to be on.
+        if (prefs.linkWanted && prefs.watchAddress != null) WatchLinkService.start(this, fast = true)
         setContent { ShockPingApp(this, prefs) }
     }
 
@@ -58,9 +60,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Companion pairing: Android shows its own "pick your watch" sheet. Hold the watch button until CNCT first. */
+    /**
+     * Companion pairing: Android shows its own "pick your watch" sheet. Hold the watch button until CNCT first.
+     * Only for a first pairing or a change of watch: old pairings are removed first, so prompts don't pile up.
+     * This is phone-side only; nothing is written to the watch.
+     */
     fun pairWatch() {
         val cdm = getSystemService(CompanionDeviceManager::class.java)
+        setLink(false)
+        cdm.myAssociations.forEach { runCatching { cdm.disassociate(it.id) } }
+        prefs.watchAddress = null
+        watchAddress.value = null
         val filter = BluetoothLeDeviceFilter.Builder()
             .setNamePattern(Pattern.compile(Pattern.quote(WatchProtocol.WATCH_NAME_PREFIX) + ".*"))
             .build()
@@ -93,6 +103,12 @@ class MainActivity : ComponentActivity() {
     fun setLink(on: Boolean) {
         prefs.linkWanted = on
         if (on) WatchLinkService.start(this) else WatchLinkService.stop(this)
+    }
+
+    /** Connect right away (hold the watch button until CNCT first). */
+    fun connectNow() {
+        prefs.linkWanted = true
+        WatchLinkService.start(this, fast = true)
     }
 
     fun testBeep() {

@@ -132,8 +132,8 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
         Step(
             title = "1. Pair the watch",
             body = address?.let { "Paired: $it" } ?: "Hold the watch's lower-left button until CNCT flashes, then tap Pair.",
-            action = if (address == null) "Pair" else "Pair again",
-            onAction = { activity.pairWatch() },
+            action = if (address == null) "Pair" else "Change",
+            onAction = { linkOn = false; activity.pairWatch() },
         )
         Step(
             title = "2. Notification access",
@@ -169,6 +169,23 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
                 }
             }
         }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { linkOn = true; activity.connectNow() },
+                enabled = address != null && state != WatchLink.State.READY && state != WatchLink.State.SETTING_UP,
+                modifier = Modifier.weight(1f).height(48.dp),
+            ) { Text("Connect now") }
+            OutlinedButton(
+                onClick = { linkOn = false; activity.setLink(false) },
+                enabled = state != WatchLink.State.OFF,
+                modifier = Modifier.weight(1f).height(48.dp),
+            ) { Text("Disconnect") }
+        }
+        Text(
+            "Connect now: hold the watch button until CNCT, then tap. Disconnect ends the link cleanly; don't force-stop the app.",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         Button(
             onClick = { activity.testBeep() },

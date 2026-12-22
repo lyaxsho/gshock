@@ -30,7 +30,7 @@ class BeepListenerService : NotificationListenerService() {
         )
         if (verdict == BeepPolicy.Verdict.BEEP) {
             if (WatchLink.state.value == WatchLink.State.OFF && prefs.linkWanted) {
-                runCatching { WatchLinkService.start(this) }
+                runCatching { WatchLinkService.start(this, fast = false) }
             }
             WatchLink.beep(appLabel(sbn.packageName))
         }
