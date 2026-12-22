@@ -1,0 +1,157 @@
+From 13fd1e45a256dca9f1be14fd0dcbf46ef6b4c6c3 Mon Sep 17 00:00:00 2001
+From: lyaxsho <236382096+lyaxsho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 15:35:12 +0000
+Subject: [PATCH] Confirm the connection on GA watches so the watch shows a
+ steady CNCT
+
+On connect, read the BLE settings (0x11) and write them back unchanged, as
+the official app does. Nothing on the watch changes. On a GA-B2100 (module
+5689) the watch then shows OK, followed by a steady CNCT with a seconds
+counter instead of a blinking CNCT, for the rest of the connection.
+
+Only the GA model family has it switched on (ModelInfo.confirmsConnection).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../java/org/avmedia/gshockapi/WatchInfo.kt   |  8 ++++-
+ .../avmedia/gshockapi/io/TimeAdjustmentIO.kt  | 34 +++++++++++++++++++
+ .../gshockapi/protocols/StandardProtocol.kt   |  5 +++
+ .../avmedia/gshockapi/TimeAdjustmentIOTest.kt | 16 +++++++++
+ 4 files changed, 62 insertions(+), 1 deletion(-)
+
+diff --git a/api/src/main/java/org/avmedia/gshockapi/WatchInfo.kt b/api/src/main/java/org/avmedia/gshockapi/WatchInfo.kt
+index f2515e0..7a1280b 100644
+--- a/api/src/main/java/org/avmedia/gshockapi/WatchInfo.kt
++++ b/api/src/main/java/org/avmedia/gshockapi/WatchInfo.kt
+@@ -134,6 +134,9 @@ data object WatchInfo {
+     val hasTimeAdjustment: Boolean
+         @RequiresApi(Build.VERSION_CODES.O)
+         get() = getState().info.hasTimeAdjustment
++    val confirmsConnection: Boolean
++        @RequiresApi(Build.VERSION_CODES.O)
++        get() = getState().info.confirmsConnection
+     val hasSecondDial: Boolean
+         @RequiresApi(Build.VERSION_CODES.O)
+         get() = getState().info.hasSecondDial
+@@ -270,6 +273,9 @@ data object WatchInfo {
+         val faceCount: Int = 0,
+         // Shows phone notifications. A watch that does not may still list the notification characteristic.
+         val hasAppNotifications: Boolean = true,
++        // On connect, writes the BLE settings (0x11) back unchanged, as the official app does. The watch then
++        // shows "OK" and a steady CNCT with a seconds counter instead of a blinking CNCT. Tested on a GA-B2100.
++        val confirmsConnection: Boolean = false,
+     )
+ 
+     // =========================================================================
+@@ -390,7 +396,7 @@ data object WatchInfo {
+                 hasDateFormat = false,
+                 weekLanguageSupported = false,
+             ),
+-            ModelInfo(model = WatchModel.GA, hasAutoLight = false, hasReminders = true),
++            ModelInfo(model = WatchModel.GA, hasAutoLight = false, hasReminders = true, confirmsConnection = true),
+             ModelInfo(model = WatchModel.GB001, hasAutoLight = true, hasReminders = false),
+             ModelInfo(model = WatchModel.MSG, hasAutoLight = false, hasReminders = true),
+             ModelInfo(
+diff --git a/api/src/main/java/org/avmedia/gshockapi/io/TimeAdjustmentIO.kt b/api/src/main/java/org/avmedia/gshockapi/io/TimeAdjustmentIO.kt
+index 4b2e1f2..0fa5be6 100644
+--- a/api/src/main/java/org/avmedia/gshockapi/io/TimeAdjustmentIO.kt
++++ b/api/src/main/java/org/avmedia/gshockapi/io/TimeAdjustmentIO.kt
+@@ -5,6 +5,7 @@ import android.os.Build
+ import androidx.annotation.RequiresApi
+ import com.google.gson.Gson
+ import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.withTimeoutOrNull
+ import org.avmedia.gshockapi.WatchInfo
+ import org.avmedia.gshockapi.ble.Connection
+ import org.avmedia.gshockapi.ble.GetSetMode
+@@ -114,6 +115,19 @@ object TimeAdjustmentIOFunctional {
+ 
+     private const val SYNC_OFF = 0x80
+ 
++    /**
++     * Pure encoder: the BLE settings exactly as read, to write back unchanged.
++     * Fails unless [originalData] is a BLE settings reply (code 0x11).
++     */
++    fun unchanged(originalData: String): Result<ByteArray> =
++        runCatching {
++            val intArr = Utils.toIntArray(originalData)
++            require(intArr.firstOrNull() == CasioConstants.CHARACTERISTICS.CASIO_SETTING_FOR_BLE.code) {
++                "Not BLE settings: $originalData"
++            }
++            ByteArray(intArr.size) { intArr[it].toByte() }
++        }
++
+     /**
+      * Pure command builder: Creates fetch command for time adjustment.
+      */
+@@ -164,6 +178,26 @@ object TimeAdjustmentIO {
+         return deferred.await()
+     }
+ 
++    /**
++     * Reads the BLE settings (0x11) and writes them back unchanged, as the official app does when it
++     * connects. No setting changes. On the GA-B2100 the watch then shows "OK", followed by a steady
++     * CNCT with a seconds counter instead of a blinking CNCT, for the rest of the connection.
++     */
++    suspend fun confirmConnection() {
++        if (!WatchInfo.hasTimeAdjustment) return
++        if (withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { request() } == null) {
++            Timber.w("No BLE settings from the watch; connection not confirmed")
++            return
++        }
++        TimeAdjustmentIOFunctional.unchanged(CasioIsAutoTimeOriginalValue.value)
++            .onSuccess {
++                IO.writeCmd(GetSetMode.SET, it)
++                Timber.i("BLE settings written back unchanged to confirm the connection")
++            }.onFailure { Timber.w("Not confirming the connection: ${it.message}") }
++    }
++
++    private const val CONFIRM_TIMEOUT_MS = 3_000L
++
+     fun set(settings: Settings) {
+         val settingJson = Gson().toJson(settings)
+         Connection.sendMessage("{action: \"SET_TIME_ADJUSTMENT\", value: $settingJson}")
+diff --git a/api/src/main/java/org/avmedia/gshockapi/protocols/StandardProtocol.kt b/api/src/main/java/org/avmedia/gshockapi/protocols/StandardProtocol.kt
+index fc00eb4..52c0d05 100644
+--- a/api/src/main/java/org/avmedia/gshockapi/protocols/StandardProtocol.kt
++++ b/api/src/main/java/org/avmedia/gshockapi/protocols/StandardProtocol.kt
+@@ -35,6 +35,11 @@ open class StandardProtocol : WatchProtocol {
+         return data
+     }
+ 
++    /** Confirms the connection on watches that show a steady CNCT once confirmed (see [WatchInfo.confirmsConnection]). */
++    override suspend fun onInitialized() {
++        if (WatchInfo.confirmsConnection) TimeAdjustmentIO.confirmConnection()
++    }
++
+     override fun getWatchConditionRequest(): String {
+         return "28"
+     }
+diff --git a/api/src/test/java/org/avmedia/gshockapi/TimeAdjustmentIOTest.kt b/api/src/test/java/org/avmedia/gshockapi/TimeAdjustmentIOTest.kt
+index 4d84f61..66d5994 100644
+--- a/api/src/test/java/org/avmedia/gshockapi/TimeAdjustmentIOTest.kt
++++ b/api/src/test/java/org/avmedia/gshockapi/TimeAdjustmentIOTest.kt
+@@ -37,4 +37,20 @@ class TimeAdjustmentIOTest {
+             TimeAdjustmentIOFunctional.encode(on, true, 30).getOrThrow().hex(),
+         )
+     }
++
++    @Test
++    fun unchangedWritesBackExactlyWhatWasRead() {
++        // GA-B2100 (module 5689)
++        val read = settings(0x11, 0x0f, 0x0f, 0x0f, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x1e, 0x03)
++        assertEquals(
++            "11 0f 0f 0f 06 00 00 00 00 00 01 00 00 1e 03",
++            TimeAdjustmentIOFunctional.unchanged(read).getOrThrow().hex(),
++        )
++    }
++
++    @Test
++    fun unchangedRefusesAnythingButBleSettings() {
++        assertTrue(TimeAdjustmentIOFunctional.unchanged(settings(0x28, 0x13, 0x00)).isFailure)
++        assertTrue(TimeAdjustmentIOFunctional.unchanged("").isFailure)
++    }
+ }
+-- 
+2.43.0
+
