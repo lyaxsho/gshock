@@ -9,6 +9,8 @@ import java.util.UUID
  * Writes allowed:
  *  - `01 02` and `01 00` to 26eb002d (Casio code 0x01, "find me" high / off). Tested by hand on a GA-B2100: quick chirp.
  *  - `28` to 26eb002c (the read request for "watch condition", the same read Casio's app makes). Used as keep-alive.
+ *  - `11` to 26eb002c (the read request for the connection settings, which Casio's app makes on every connect).
+ *    Read only: the reply is logged, nothing is written back.
  *  - `09` + date and time, to 26eb002d, only when "Sync time on connect" is on. The same 11-byte time write
  *    Casio's app ends every connection with (layout from skuare's Clock.kt and Gadgetbridge's writeCurrentTime,
  *    both tested on the GA-B2100 or its family).
@@ -27,6 +29,8 @@ object WatchProtocol {
     val FIND_ME_ON = byteArrayOf(0x01, 0x02)
     val FIND_ME_OFF = byteArrayOf(0x01, 0x00)
     val KEEP_ALIVE = byteArrayOf(0x28)
+    val READ_CONNECTION_SETTINGS = byteArrayOf(0x11)
+    const val CONNECTION_SETTINGS_CODE = 0x11
     const val CONDITION_CODE = 0x28
     const val TIME_CODE = 0x09
     const val ERROR_CODE = 0xFF
@@ -34,7 +38,7 @@ object WatchProtocol {
     /** The single gate every characteristic write goes through. */
     fun isAllowed(characteristic: UUID, value: ByteArray): Boolean = when (characteristic) {
         SETTINGS -> value.contentEquals(FIND_ME_ON) || value.contentEquals(FIND_ME_OFF) || isTimeFrame(value)
-        READ_REQUEST -> value.contentEquals(KEEP_ALIVE)
+        READ_REQUEST -> value.contentEquals(KEEP_ALIVE) || value.contentEquals(READ_CONNECTION_SETTINGS)
         else -> false
     }
 
@@ -61,6 +65,24 @@ object WatchProtocol {
             u(6) in 0..59 && u(7) in 0..59 && u(8) in 1..7 && u(10) == 0x01
     }
 
+    /**
+     * The connection settings reply, `11` + 14 bytes. Known fields (Gadgetbridge Casio2C2DSupport,
+     * GShockAPI ConnectionSetup, skuare's GA-B2100 capture `11 0f 0f 0f 06 00 00 00 00 00 01 00 00 26 03`):
+     * byte 4 bit 0x04 = what GShockAPI calls the "link-end flag" on the DW-H5600; byte 12 bit 0x80 = auto time
+     * sync; byte 14 = connection time with the app, in minutes.
+     */
+    fun describeConnectionSettings(f: ByteArray): String {
+        fun u(i: Int) = f.getOrNull(i)?.let { it.toInt() and 0xFF }
+        val b4 = u(4)
+        val b12 = u(12)
+        return buildString {
+            append("connection settings")
+            if (b4 != null) append(", byte 4 = %02X (link-end bit %s)".format(b4, if (b4 and 0x04 != 0) "SET" else "clear"))
+            if (b12 != null) append(", auto time sync %s".format(if (b12 and 0x80 != 0) "on" else "off"))
+            u(14)?.let { append(", connection time $it min") }
+        }
+    }
+
     fun hex(bytes: ByteArray): String = bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
 
     /** What a frame from the watch means, for the log. */
@@ -71,6 +93,7 @@ object WatchProtocol {
             ERROR_CODE -> "ERROR from watch"
             0x01 -> "answer on find me"
             TIME_CODE -> "time"
+            CONNECTION_SETTINGS_CODE -> describeConnectionSettings(frame)
             else -> "frame the watch sent on its own"
         }
     }

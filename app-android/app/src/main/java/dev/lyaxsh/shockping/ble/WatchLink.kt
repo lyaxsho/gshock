@@ -76,6 +76,18 @@ object WatchLink {
     private var appContext: Context? = null
     private var address: String? = null
 
+    /** Read-only: asks the watch for its connection settings (`11`); the reply shows in the log. */
+    fun readConnectionSettings() {
+        if (_state.value != State.READY) {
+            LogBook.add("Read settings: watch not connected")
+            return
+        }
+        scope.launch {
+            val ok = write(WatchProtocol.READ_REQUEST, WatchProtocol.READ_CONNECTION_SETTINGS, withResponse = false)
+            LogBook.add("Read connection settings request ${if (ok) "sent" else "FAILED"}")
+        }
+    }
+
     /**
      * Start the link to [address]. [fast] tries a direct connection first, which catches the watch's
      * short CNCT window quickly; if that fails, the link falls back to Android's background reconnect.

@@ -196,6 +196,11 @@ private fun HomeScreen(activity: MainActivity, prefs: Prefs) {
             "Max one beep every 10 seconds, so a busy group chat can't spam the watch.",
             style = MaterialTheme.typography.bodySmall,
         )
+        OutlinedButton(
+            onClick = { WatchLink.readConnectionSettings() },
+            enabled = state == WatchLink.State.READY,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Read connection settings (read-only)") }
     }
 }
 
